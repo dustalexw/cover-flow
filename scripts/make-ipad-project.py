@@ -9,7 +9,7 @@ import re
 import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
-SHARED = ['Model/Models.swift', 'Playback/PlayerEngine.swift', 'Playback/GaplessAudioPlayer.swift',
+SHARED = ['Model/Models.swift', 'Playback/PlayerEngine.swift', 'Playback/GaplessAudioPlayer.swift', 'Playback/AnalogFX.swift',
           'Playback/PCMDecoder.swift', 'Playback/PlaybackOrder.swift', 'Visualizer/VisualizerAudioBuffer.swift',
           'Visualizer/VisualizerSignal.swift', 'Visualizer/NativeVisualizerSurface.swift',
           'Downloads/MusicLookupClient.swift', 'Downloads/MusicDownloadViews.swift',

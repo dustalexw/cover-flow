@@ -106,6 +106,57 @@ Back and disc art come from:
 They are kept with the collection's artwork; the audio files aren't changed.
 **Remove Back & Disc Art** in the album panel's menu removes them.
 
+## Vinyl and cassette (macOS)
+
+The media selector in the toolbar, beside the visualizer button, shows every album as a
+**Compact Disc**, **Vinyl LP** or **Cassette**, or **Auto**. Auto reads a format from the
+album's genre tag ("Vinyl", "LP", "Cassette", "Tape", "CD"), otherwise its decade: before
+1980 vinyl, the 1980s cassette, later CD. Right-click an album's **Record**/**Cassette**
+button (or **Flip** for CDs) and use **Show This Album As** to fix one album's media.
+
+- **Vinyl:** a thin cardboard jacket (matte or gloss, worn edges, spine) with the paper
+  inner sleeve and the record peeking out. The record has micro-grooves with quiet bands
+  between tracks, a highlight that stays still while it turns, and a label cut from the
+  cover with the track list printed round it. While the album plays in the centre (or
+  with **F**) it slides out to the right and spins at 33⅓ or 45 RPM, with a slight warp.
+- **Cassette:** a clear case with the J-card, or the bare cassette. The shell (smoked,
+  white or black) has weld seams, five screws, a paper label and a window. While the
+  album plays the cassette slides out and its reels turn: the left pack empties and
+  the right one fills through the whole album, each turning at tape speed over its radius.
+
+**Settings › Analog Emulation** adds the sound, on the playing album only:
+
+| | Default | |
+|---|---|---|
+| Surface Noise / Rumble | 25 % | 20–40 Hz rumble and surface friction |
+| Dust & Scratches | 15 % | clicks and pops (up to 300 a minute) and one scratch ticking every turn |
+| Tape Hiss Level | 20 % | Type I (6–12 kHz, brightest), Type II CrO₂ or Type IV Metal |
+| Wow & Flutter | 10 % | 0.5–1.5 Hz wow up to 0.15 %, 5–12 Hz flutter up to 0.08 % |
+
+**Hands on.** Grab the playing record (it's out of its sleeve while the album plays) and
+turn it: the music follows your hand both ways, back through what has played and forward
+up to ten seconds past where you grabbed it, and plays on from wherever you let go. It
+sounds like a turntable under a DJ's hand: the pickup's output follows the speed, so a slow
+drag is quiet and dark, a fast flick is loud, and each change of direction cuts through
+silence, with the needle's grit and crackle and a little drive. The playing cassette works
+the same way: drag across its window to scrub the tape past the head (muffled when slow,
+with hiss), and the reels follow. A playing cassette gets **Rewind** and **Fast Forward**
+buttons beside Play: they latch like a deck's (click again, or Play, to stop), wind at 16×
+through the whole queue and clunk in and out. The wind is synthesized fresh each time: the
+motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack
+ticks against the shell, and now and then a guide squeals. The reels race. Playback carries on from the new place.
+
+**Format Artwork** (album menu, or right-click the Record/Cassette/Flip button) finds
+artwork from editions actually released on vinyl, cassette or CD: MusicBrainz lists the
+album's releases with their formats, and the Cover Art Archive has their scans. Pick a
+sleeve or J-card front, a back, and the record label, cassette or disc; they are shown when
+the album is displayed as that media. CDs also get TheAudioDB's and fanart.tv's disc art.
+
+Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
+volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
+playback pauses. **Enable Physical Audio FX** turns all of it off. The effects are a
+4 ms insert after the player's mixer.
+
 ## Keep media organized (macOS)
 
 By default Cover Flow plays your files where they are. To keep your music in one
