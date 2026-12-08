@@ -39,12 +39,7 @@ struct AlbumDetailView: View {
         .sheet(item: $state.appearanceAlbum) { ref in
             AlbumAppearanceView(albumID: ref.id).environmentObject(library)
         }
-        .sheet(item: $state.artistLogoAlbum) { ref in
-            ArtistLogoPicker(albumID: ref.id).environmentObject(library)
-        }
-        .sheet(item: $state.albumLogoAlbum) { ref in
-            AlbumLogoPicker(albumID: ref.id).environmentObject(library)
-        }
+        .modifier(LogoPickerSheets(active: true))
         .sheet(isPresented: $downloadArtwork) {
             if let album = library.album(albumID) {
                 ArtworkDownloadView(album: album, saveDescription: "A new front cover is also embedded in supported audio files. Back covers and disc art are kept in the collection and shown when you flip the cover in Cover Flow.",
