@@ -18,6 +18,8 @@ final class GaplessAudioPlayer {
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private let outputMixer = AVAudioMixerNode()
+    /// Vinyl / cassette emulation between the player's mixer and the output.
+    private let analogFX = AnalogFXAudioUnit.makeNode()
     private var stemNodes: [AudioStem: AVAudioPlayerNode] = [:]
     private var pump: Task<Void, Never>?
     private var decodingCancellation: PlaybackCancellation?
@@ -65,7 +67,13 @@ final class GaplessAudioPlayer {
             stemNodes[stem] = stemNode; engine.attach(stemNode)
             engine.connect(stemNode, to: outputMixer, format: PCMDecoder.outputFormat)
         }
-        engine.connect(outputMixer, to: engine.mainMixerNode, format: PCMDecoder.outputFormat)
+        if let analogFX {
+            engine.attach(analogFX.node)
+            engine.connect(outputMixer, to: analogFX.node, format: PCMDecoder.outputFormat)
+            engine.connect(analogFX.node, to: engine.mainMixerNode, format: PCMDecoder.outputFormat)
+        } else {
+            engine.connect(outputMixer, to: engine.mainMixerNode, format: PCMDecoder.outputFormat)
+        }
         let audio = visualizerAudio
         outputMixer.installTap(onBus: 0, bufferSize: 512, format: PCMDecoder.outputFormat) { buffer, _ in
             guard let channels = buffer.floatChannelData, buffer.format.channelCount >= 2 else { return }
@@ -89,6 +97,21 @@ final class GaplessAudioPlayer {
     }
 
     private func updateVolume() { outputMixer.outputVolume = isMuted ? 0 : volume }
+
+    /// Vinyl surface noise, clicks and tape hiss, wow and flutter (see AnalogFX.swift).
+    func setAnalogFX(_ parameters: AnalogFXParameters) {
+        analogFX?.kernel.update(parameters)
+    }
+
+    /// Hands the record to the user's hand, or back to the player.
+    func setScratch(_ control: ScratchControl) {
+        analogFX?.kernel.updateScratch(control)
+    }
+
+    /// Decoded music ahead of the grab, so the record can be pushed forwards.
+    func setScratchFuture(_ audio: ScratchFuture?) {
+        analogFX?.kernel.setScratchFuture(audio)
+    }
 
     func setStemMix(_ settings: StemMixSettings) {
         for (stem, node) in stemNodes { node.volume = settings.gain(stem) }

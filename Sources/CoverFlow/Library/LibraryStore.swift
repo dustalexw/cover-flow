@@ -906,6 +906,36 @@ final class LibraryStore: ObservableObject {
         return saved.count
     }
 
+    /// Saves an edition's artwork (vinyl, cassette or CD), replacing that edition's image
+    /// of the same kind. Returns how many images were saved.
+    @discardableResult
+    func replaceFormatImages(_ id: UUID, format: PhysicalMedia, with items: [(kind: AlbumImageKind, data: Data)]) async -> Int {
+        guard album(id) != nil, !items.isEmpty else { return 0 }
+        let store = artwork
+        let payload = items.map { ($0.kind, $0.data) }
+        let saved = await Task.detached(priority: .userInitiated) { () -> [AlbumImage] in
+            payload.compactMap { try? store.saveExtra(data: $0.1, albumID: id, kind: $0.0, format: format) }
+        }.value
+        guard let i = albumIndex[id] else { store.removeExtras(saved); return 0 }
+        let kinds = Set(saved.map(\.kind))
+        let old = (albums[i].formatImages ?? []).filter { $0.format == format && kinds.contains($0.kind) }
+        albums[i].formatImages = (albums[i].formatImages ?? []).filter { !($0.format == format && kinds.contains($0.kind)) } + saved
+        store.removeExtras(old)
+        scheduleSave()
+        return saved.count
+    }
+
+    /// Removes an edition's artwork (or, with nil, every edition's).
+    func removeFormatImages(_ id: UUID, format: PhysicalMedia?) {
+        guard let i = albumIndex[id], let images = albums[i].formatImages else { return }
+        let gone = images.filter { format == nil || $0.format == format }
+        guard !gone.isEmpty else { return }
+        artwork.removeExtras(gone)
+        let rest = images.filter { image in !gone.contains { $0.file == image.file } }
+        albums[i].formatImages = rest.isEmpty ? nil : rest
+        scheduleSave()
+    }
+
     /// Removes the album's back cover and disc art from the library (audio files untouched).
     func removeExtraImages(_ id: UUID) {
         guard let i = albumIndex[id], let images = albums[i].extraImages else { return }
@@ -951,6 +981,7 @@ final class LibraryStore: ObservableObject {
             if albums[index].trackIDs.isEmpty {
                 artwork.remove(file: albums[index].artworkFile)
                 artwork.removeExtras(albums[index].extraImages ?? [])
+                artwork.removeExtras(albums[index].formatImages ?? [])
             }
         }
         albums.removeAll { affectedAlbums.contains($0.id) && $0.trackIDs.isEmpty }
@@ -967,6 +998,7 @@ final class LibraryStore: ObservableObject {
         for album in removing {
             artwork.remove(file: album.artworkFile)
             artwork.removeExtras(album.extraImages ?? [])
+            artwork.removeExtras(album.formatImages ?? [])
             for t in album.trackIDs {
                 if deleteDemoAudio, let track = tracks[t], track.isDemo { try? FileManager.default.removeItem(at: track.fileURL) }
                 tracks[t] = nil

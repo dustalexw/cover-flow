@@ -78,7 +78,7 @@ final class ArtworkStore: @unchecked Sendable {
     }
 
     /// Writes a back cover or disc image as "<album>_<kind><disc>-<uuid>.ext". Safe off the main thread.
-    func saveExtra(data: Data, albumID: UUID, kind: AlbumImageKind, disc: Int? = nil) throws -> AlbumImage {
+    func saveExtra(data: Data, albumID: UUID, kind: AlbumImageKind, disc: Int? = nil, format: PhysicalMedia? = nil) throws -> AlbumImage {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(src) > 0,
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else {
@@ -90,10 +90,12 @@ final class ArtworkStore: @unchecked Sendable {
         guard w > 0, h > 0 else { throw ArtworkError.notAnImage }
         let type = (CGImageSourceGetType(src) as String?).flatMap { UTType($0) }
         let ext = type?.preferredFilenameExtension ?? "img"
-        let label = kind == .back ? "back" : kind == .disc ? "disc\(disc ?? 1)" : "booklet\(disc ?? 1)"
-        let name = "\(albumID.uuidString)_\(label)-\(UUID().uuidString).\(ext)"
+        let label = kind == .back ? "back" : kind == .disc ? "disc\(disc ?? 1)" : kind == .front ? "front" : "booklet\(disc ?? 1)"
+        let prefix = format.map { "\($0.rawValue)-" } ?? ""
+        let name = "\(albumID.uuidString)_\(prefix)\(label)-\(UUID().uuidString).\(ext)"
         try data.write(to: directory.appendingPathComponent(name), options: .atomic)
-        return AlbumImage(kind: kind, file: name, disc: kind == .back ? nil : (disc ?? 1), pixelWidth: w, pixelHeight: h)
+        return AlbumImage(kind: kind, file: name, disc: kind == .back || kind == .front ? nil : (disc ?? 1),
+                          pixelWidth: w, pixelHeight: h, format: format)
     }
 
     /// Deletes back/disc image files (never the front cover or generated scenes).

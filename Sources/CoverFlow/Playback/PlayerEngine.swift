@@ -22,12 +22,12 @@ private struct PlaybackSnapshot: Codable {
 @MainActor
 final class PlayerEngine: ObservableObject {
     @Published private(set) var queue: [UUID] = []
-    @Published private(set) var currentIndex: Int?
-    @Published private(set) var isPlaying = false
+    @Published private(set) var currentIndex: Int? { didSet { refreshAnalogFX() } }
+    @Published private(set) var isPlaying = false { didSet { refreshAnalogFX() } }
     @Published private(set) var isBuffering = false
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
-    @Published private(set) var isMuted = false
+    @Published private(set) var isMuted = false { didSet { refreshAnalogFX() } }
     @Published private(set) var shuffle = false
     @Published private(set) var repeatMode: RepeatMode = .off
     @Published var errorMessage: String?
@@ -39,7 +39,7 @@ final class PlayerEngine: ObservableObject {
         stemMix = mix; player.setStemMix(mix)
     }
     @Published var volume: Float = 0.8 {
-        didSet { player.volume = volume; scheduleSave() }
+        didSet { player.volume = volume; refreshAnalogFX(); scheduleSave() }
     }
 
     private let player = GaplessAudioPlayer()
@@ -52,6 +52,9 @@ final class PlayerEngine: ObservableObject {
     private var lastPositionSave = Date.distantPast
     private var failureSkip: DispatchWorkItem?
     private var playbackRequested = false
+    private var analogSettings = AnalogSettings.load()
+    private var appliedAnalogFX: AnalogFXParameters?
+    private var analogSettingsObserver: NSObjectProtocol?
 
     init(library: LibraryStore, scrobbler: LastFmScrobbler) {
         self.library = library
@@ -105,6 +108,210 @@ final class PlayerEngine: ObservableObject {
             MainActor.assumeIsolated { self?.purge(ids) }
         }
         configureRemoteCommands()
+        analogSettingsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let settings = AnalogSettings.load()
+                guard settings != self.analogSettings else { return }
+                self.analogSettings = settings
+                self.refreshAnalogFX()
+            }
+        }
+        refreshAnalogFX()
+    }
+
+    /// The media the playing album is shown as (never `.auto`).
+    var currentMedia: PhysicalMedia { analogSettings.media(for: currentAlbum) }
+
+    /// Points the analog emulation at the playing album's media, play state and volume.
+    func refreshAnalogFX() {
+        let parameters = AnalogFXParameters.make(settings: analogSettings, media: currentMedia,
+                                                 playing: isPlaying, volume: isMuted ? 0 : volume,
+                                                 windSpeed: tapeWind.map { $0.direction * AnalogFXParameters.windSpeed } ?? 0,
+                                                 scratching: isScratching)
+        guard parameters != appliedAnalogFX else { return }
+        appliedAnalogFX = parameters
+        player.setAnalogFX(parameters)
+    }
+
+    // MARK: Tape transport
+
+    /// A cassette fast-forwarding (direction +1) or rewinding (−1) through the queue.
+    struct TapeWind: Equatable {
+        let direction: Double
+        let start: Date
+        /// Seconds into the whole queue when winding began.
+        let startPosition: Double
+        /// Play again where the wind stops.
+        let resume: Bool
+    }
+
+    @Published private(set) var tapeWind: TapeWind? { didSet { refreshAnalogFX() } }
+    private var windTimer: Timer?
+
+    /// Start time of each queue entry, and the whole queue's length.
+    private func queueTimeline() -> (starts: [Double], total: Double) {
+        var starts: [Double] = []
+        var total = 0.0
+        for id in queue {
+            starts.append(total)
+            total += max(0, library.track(id)?.duration ?? 0)
+        }
+        return (starts, total)
+    }
+
+    /// Where the tape is (seconds into the queue) while winding: it spins up over a
+    /// quarter of a second, then runs at 16× play speed.
+    func windQueuePosition(at date: Date = Date()) -> Double? {
+        guard let wind = tapeWind else { return nil }
+        let t = max(0, date.timeIntervalSince(wind.start))
+        let ramp = 0.25
+        let travelled = AnalogFXParameters.windSpeed * (t < ramp ? t * t / (2 * ramp) : t - ramp / 2)
+        return min(max(0, wind.startPosition + wind.direction * travelled), queueTimeline().total)
+    }
+
+    /// The queue entry and time in it for a queue position.
+    func queueLocation(_ position: Double) -> (index: Int, seconds: Double)? {
+        let timeline = queueTimeline()
+        guard !queue.isEmpty else { return nil }
+        let clamped = min(max(0, position), timeline.total)
+        let index = timeline.starts.lastIndex { $0 <= clamped } ?? 0
+        return (index, clamped - timeline.starts[index])
+    }
+
+    /// Fast forward (`forward`) or rewind; the same button again stops. Stopping plays on
+    /// from the new place if the tape was playing.
+    func wind(forward: Bool) {
+        let direction: Double = forward ? 1 : -1
+        if let wind = tapeWind {
+            let position = windQueuePosition() ?? wind.startPosition
+            if wind.direction == direction { stopWinding(); return }
+            tapeWind = TapeWind(direction: direction, start: Date(), startPosition: position, resume: wind.resume)
+            return
+        }
+        player.synchronize()
+        guard let index = currentIndex, queue.indices.contains(index) else { return }
+        if isScratching { endScratch() }
+        let resume = isPlaying
+        if isPlaying { pause() }
+        tapeWind = TapeWind(direction: direction, start: Date(), startPosition: queueTimeline().starts[index] + currentTime, resume: resume)
+        windTimer?.invalidate()
+        windTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Stop with a clunk at either end of the tape.
+                guard let self, let wind = self.tapeWind, let position = self.windQueuePosition() else { return }
+                if (wind.direction < 0 && position <= 0) || (wind.direction > 0 && position >= self.queueTimeline().total) {
+                    self.stopWinding()
+                }
+            }
+        }
+    }
+
+    /// Another action (a seek, a new track) takes over from the transport.
+    private func cancelWinding() {
+        guard tapeWind != nil else { return }
+        windTimer?.invalidate(); windTimer = nil
+        tapeWind = nil
+    }
+
+    func stopWinding() {
+        guard let wind = tapeWind else { return }
+        windTimer?.invalidate(); windTimer = nil
+        let position = windQueuePosition() ?? wind.startPosition
+        let total = queueTimeline().total
+        tapeWind = nil
+        // At the very end, park at the start of the last track's final second instead of past it.
+        guard let location = queueLocation(min(position, max(0, total - 1))) else { return }
+        if location.index == currentIndex {
+            seek(to: location.seconds)
+            if wind.resume { playbackRequested = true; player.play() }
+        } else {
+            currentIndex = location.index
+            consecutiveFailures = 0
+            loadCurrent(autoplay: wind.resume, at: location.seconds)
+        }
+    }
+
+    // MARK: Turntable
+
+    @Published private(set) var isScratching = false { didSet { refreshAnalogFX() } }
+    /// Where in the track the hand has the record (or tape) while scratching.
+    @Published private(set) var scratchTime: Double?
+    private struct ScratchSession {
+        let id = UUID()
+        let startTime: Double
+        let resume: Bool
+        let tape: Bool
+        var offset = 0.0
+        /// How far ahead of the grab the decoded music reaches (0 until it's ready).
+        var aheadSeconds = 0.0
+    }
+    private var scratchSession: ScratchSession?
+    private var scratchDecode: Task<Void, Never>?
+    /// How much music past the grab is decoded so the record can be pushed forward.
+    static let scratchLookahead = 10.0
+
+    /// The hand lands on the record (or the tape): the music stops following the player
+    /// and follows the hand instead (see `scratch(to:)`). `tape` scrubs past a tape head
+    /// instead of dragging a stylus through a groove.
+    func beginScratch(tape: Bool = false) {
+        player.synchronize()
+        guard hasTrack, tapeWind == nil, scratchSession == nil else { return }
+        let resume = isPlaying
+        let session = ScratchSession(startTime: currentTime, resume: resume, tape: tape)
+        scratchSession = session
+        player.setScratchFuture(nil)
+        player.setScratch(ScratchControl(active: true, offsetSeconds: 0, tape: tape, fromSpeed: resume ? 1 : 0))
+        scratchTime = session.startTime
+        isScratching = true
+        if isPlaying { pause() }
+        // Decode what comes next, so the record can be pushed forwards as well as back.
+        guard let index = currentIndex, let url = audioSource(at: index)?.url else { return }
+        let start = session.startTime
+        let wanted = Int(Self.scratchLookahead * PCMDecoder.sampleRate)
+        scratchDecode?.cancel()
+        scratchDecode = Task { [weak self] in
+            let future = await Task.detached(priority: .userInitiated) { () -> ScratchFuture? in
+                guard let decoder = try? PCMDecoder(url: url, start: start) else { return nil }
+                var left: [Float] = [], right: [Float] = []
+                left.reserveCapacity(wanted); right.reserveCapacity(wanted)
+                while left.count < wanted, !Task.isCancelled, let chunk = try? await decoder.read() {
+                    let buffer = chunk.buffer
+                    guard let channels = buffer.floatChannelData else { break }
+                    let n = Int(buffer.frameLength)
+                    left.append(contentsOf: UnsafeBufferPointer(start: channels[0], count: n))
+                    right.append(contentsOf: UnsafeBufferPointer(start: channels[buffer.format.channelCount > 1 ? 1 : 0], count: n))
+                    if chunk.isLast { break }
+                }
+                return left.isEmpty ? nil : ScratchFuture(left: left, right: right)
+            }.value
+            guard let self, !Task.isCancelled, let future, self.scratchSession?.id == session.id else { return }
+            self.player.setScratchFuture(future)
+            self.scratchSession?.aheadSeconds = Double(max(0, future.count - 3)) / PCMDecoder.sampleRate
+        }
+    }
+
+    /// Moves the record to `offsetSeconds` from where it was grabbed (negative is back).
+    func scratch(to offsetSeconds: Double) {
+        guard var session = scratchSession else { return }
+        // Not before the start of the track, nor past the music decoded ahead.
+        session.offset = min(session.aheadSeconds, max(-session.startTime, offsetSeconds))
+        scratchSession = session
+        player.setScratch(ScratchControl(active: true, offsetSeconds: session.offset, tape: session.tape))
+        scratchTime = session.startTime + session.offset
+    }
+
+    /// The hand lets go: playback carries on from where the record was left.
+    func endScratch() {
+        guard let session = scratchSession else { return }
+        scratchSession = nil
+        scratchDecode?.cancel(); scratchDecode = nil
+        seek(to: session.startTime + session.offset)
+        if session.resume { playbackRequested = true; player.play() }
+        player.setScratch(ScratchControl(active: false, offsetSeconds: 0))
+        player.setScratchFuture(nil)
+        scratchTime = nil
+        isScratching = false
     }
 
     // MARK: Derived state
@@ -161,6 +368,12 @@ final class PlayerEngine: ObservableObject {
     }
 
     func togglePlayPause() {
+        // Play while winding: stop the tape where it is and play from there.
+        if let wind = tapeWind {
+            tapeWind = TapeWind(direction: wind.direction, start: wind.start, startPosition: wind.startPosition, resume: true)
+            stopWinding()
+            return
+        }
         player.synchronize()
         guard hasTrack else { return }
         if player.source == nil {
@@ -203,6 +416,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        cancelWinding()
         player.synchronize()
         guard hasTrack else { return }
         let target = seconds.clamped(0, max(duration, 0))
@@ -435,6 +649,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func loadCurrent(autoplay: Bool, at start: Double = 0) {
+        cancelWinding()
         if karaokeOverride?.trackID != currentTrackID { karaokeOverride = nil; karaokePlayback = .original }
         failureSkip?.cancel()
         playbackRequested = autoplay

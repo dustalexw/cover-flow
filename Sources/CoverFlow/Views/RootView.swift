@@ -167,6 +167,8 @@ struct RootView: View {
                 CollectionSearchField(text: $state.searchText, focusRequest: state.searchFocusRequest)
                     .frame(width: 210, height: 28)
 
+                MediaSelector()
+
                 Button { AppEnvironment.shared.visualizer.show() } label: {
                     Image(systemName: "waveform.path")
                 }
