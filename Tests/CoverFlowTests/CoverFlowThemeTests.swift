@@ -70,4 +70,15 @@ final class CoverFlowThemeTests: XCTestCase {
         XCTAssertEqual(SpineMetrics.clampScale(0), SpineMetrics.scaleRange.lowerBound)
         XCTAssertEqual(SpineMetrics.size(for: .vinyl, scale: 99), SpineMetrics.size(for: .vinyl, scale: SpineMetrics.scaleRange.upperBound))
     }
+
+    func testSpinesUseRealProportionsAndAScanKeepsItsOwn() {
+        let cd = SpineMetrics.size(for: .cd)
+        XCTAssertEqual(cd.height / cd.width, 125 / 10.4, accuracy: 0.3, "a jewel case spine is about 1 : 12")
+        let scanned = SpineMetrics.size(for: .cd, aspect: 13)
+        XCTAssertEqual(scanned.width, cd.width)
+        XCTAssertEqual(scanned.height, (cd.width * 13).rounded())
+        // An odd scan can't make a spine absurdly short or tall.
+        XCTAssertEqual(SpineMetrics.size(for: .cd, aspect: 1).height, (cd.height * 0.6).rounded())
+        XCTAssertEqual(SpineMetrics.size(for: .cd, aspect: 100).height, (cd.height * 1.5).rounded())
+    }
 }
