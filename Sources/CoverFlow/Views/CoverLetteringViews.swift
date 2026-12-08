@@ -362,3 +362,24 @@ struct AlbumLogoPicker: View {
         }
     }
 }
+
+/// The artist and album logo pickers, presented from the main window (kept out of
+/// RootView's body so it stays quick to type-check). Inactive while the album panel,
+/// which presents its own, is open.
+struct LogoPickerSheets: ViewModifier {
+    let active: Bool
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var state: AppState
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: Binding(get: { active ? state.artistLogoAlbum : nil },
+                                 set: { state.artistLogoAlbum = $0 })) { ref in
+                ArtistLogoPicker(albumID: ref.id).environmentObject(library)
+            }
+            .sheet(item: Binding(get: { active ? state.albumLogoAlbum : nil },
+                                 set: { state.albumLogoAlbum = $0 })) { ref in
+                AlbumLogoPicker(albumID: ref.id).environmentObject(library)
+            }
+    }
+}
