@@ -251,4 +251,22 @@ final class ImmersiveSceneTests: XCTestCase {
         XCTAssertEqual(value(10, 100), 100)          // beyond the fade
         XCTAssertEqual(value(200, 100), 200)         // the cover itself
     }
+
+    func testCoverBlendMatchNeverBrightensAndMatchesDarkerSurroundings() throws {
+        let cover = CGRect(x: 160, y: 60, width: 160, height: 160)
+        func scene(cover coverColor: [UInt8], around: [UInt8]) throws -> CGImage {
+            var pixels = ScenePixels(width: 480, height: 280)
+            for y in 0..<280 { for x in 0..<480 {
+                let color = cover.contains(CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)) ? coverColor : around
+                for c in 0..<3 { pixels.bytes[(y * 480 + x) * 4 + c] = color[c] }
+            } }
+            return try XCTUnwrap(pixels.image)
+        }
+        let darker = CoverBlendMatch.measure(scene: try scene(cover: [200, 200, 200], around: [100, 100, 100]), cover: cover)
+        XCTAssertEqual(darker.brightness, 0.5, accuracy: 0.03)
+        let brighter = CoverBlendMatch.measure(scene: try scene(cover: [60, 60, 60], around: [220, 220, 220]), cover: cover)
+        XCTAssertEqual(brighter.brightness, 1)
+        let duller = CoverBlendMatch.measure(scene: try scene(cover: [230, 40, 40], around: [120, 120, 120]), cover: cover)
+        XCTAssertEqual(duller.saturation, 0.55, accuracy: 0.01)
+    }
 }
