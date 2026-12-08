@@ -880,8 +880,8 @@ extension MusicLookupClient {
         guard let release = try? JSONDecoder().decode(Release.self, from: data) else { throw MusicLookupError.invalidResponse }
         var result: [ArtCandidate] = []
         for (i, image) in (release.images ?? []).enumerated() {
-            guard let url = CoverArtExtra.safeURL(image.uri) else { continue }
-            let preview = CoverArtExtra.safeURL(image.uri150)
+            guard let url = Self.safeURL(image.uri) else { continue }
+            let preview = Self.safeURL(image.uri150)
             if image.type == "primary" {
                 result.append(ArtCandidate(kind: .front, disc: nil, url: url, previewURL: preview, source: .discogs, note: label))
             } else {
