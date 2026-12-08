@@ -137,8 +137,9 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
 turn it: the music follows your hand, backwards and forwards up to where it was, and plays
 on from wherever you let go. A playing cassette gets **Rewind** and **Fast Forward**
 buttons beside Play: they latch like a deck's (click again, or Play, to stop), wind at 16×
-through the whole queue with the motor and tape rushing, clunk in and out, and the reels
-race. Playback carries on from the new place.
+through the whole queue and clunk in and out. The wind is synthesized fresh each time: the
+motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack
+ticks against the shell, and now and then a guide squeals. The reels race. Playback carries on from the new place.
 
 **Format Artwork** (album menu, or right-click the Record/Cassette/Flip button) finds
 artwork from editions actually released on vinyl, cassette or CD: MusicBrainz lists the

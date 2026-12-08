@@ -365,6 +365,20 @@ final class AnalogDSP {
     private var windTarget: Float = 0, windLevel: Float = 0, windRise: Float = 0, windFall: Float = 0
     private var windMotorPhase = 0.0, windReelPhase = 0.0, windCounter = 0
     private var windBand = Biquad()
+    private var windAir = Biquad()
+    private var windReelPhase2 = 0.0
+    private var windWobble = 0.0, windColour = 1.0
+    private var windSwell: Float = 1
+    private var windSqueal: Float = 0, windSquealDecay: Float = 0, windSquealLevel: Float = 0
+    private var windSquealPitch = 3_000.0, windSquealPhase = 0.0
+    /// Each wind sounds a little different: its own motor note, tape colour, reel
+    /// imbalance, how often it ticks and how likely it is to squeal.
+    private struct WindCharacter {
+        var motor = 50.0, colour = 1.0, reelRatio = 1.0
+        var imbalance: Float = 0.35, ticks: Float = 1
+        var squeal = 0.15
+    }
+    private var windCharacter = WindCharacter()
 
     // Level calibration: each noise at 100 % (before the player volume).
     static let rumbleGain: Float = 0.22       // ≈ −40 dBFS RMS, 20–40 Hz
@@ -400,6 +414,7 @@ final class AnalogDSP {
         windRise = Float(1 - exp(-1 / (0.35 * sampleRate)))
         windFall = Float(1 - exp(-1 / (0.2 * sampleRate)))
         windBand = Biquad(.bandPass, frequency: 500, q: 1.4, sampleRate: sampleRate)
+        windAir = Biquad(.highPass, frequency: 6_000, q: 0.7, sampleRate: sampleRate)
         tapeLowPass = (Biquad(.lowPass, frequency: 15_000, q: 0.6, sampleRate: sampleRate),
                        Biquad(.lowPass, frequency: 15_000, q: 0.6, sampleRate: sampleRate))
         hissHighPass = (Biquad(.highPass, frequency: 1_800, q: 0.6, sampleRate: sampleRate),
@@ -430,6 +445,13 @@ final class AnalogDSP {
         parameters = next
         windTarget = Float(min(1, abs(next.windSpeed) / AnalogFXParameters.windSpeed))
         // The transport's buttons latch and release with a clunk.
+        if wasWinding == 0 && next.windSpeed != 0 || wasWinding * next.windSpeed < 0 {
+            // A new wind: roll its character.
+            windCharacter = WindCharacter(motor: 42 + 22 * Double(noise.unit()), colour: 0.8 + 0.45 * Double(noise.unit()),
+                                          reelRatio: 0.8 + 0.4 * Double(noise.unit()), imbalance: 0.15 + 0.4 * noise.unit(),
+                                          ticks: 0.4 + 1.2 * noise.unit(), squeal: 0.05 + 0.35 * Double(noise.unit()))
+            windSqueal = 0
+        }
         if (wasWinding == 0) != (next.windSpeed == 0) || wasWinding * next.windSpeed < 0 {
             thumpAmplitude = 0.08
             thumpDecay = Float(exp(-1 / (0.02 * sampleRate)))
@@ -624,22 +646,60 @@ final class AnalogDSP {
                 thumpAmplitude *= thumpDecay
                 ml += t; mr += t
             }
-            // Fast wind: the motor's whine and the tape rushing past the guides, rising
-            // and falling as the reels spin up and down.
+            // Fast wind: never the same twice. The motor whines and hunts, the tape rushes
+            // past the guides with a sound that wanders in colour and swells with each
+            // lopsided reel, the pack ticks against the shell now and then, and sometimes a
+            // guide squeals for a moment. It all rises and falls as the reels spin up and down.
             windLevel += (windTarget - windLevel) * (windTarget > windLevel ? windRise : windFall)
             if windLevel > 0.0005 {
-                windMotorPhase += 2 * Double.pi * (50 + 110 * Double(windLevel)) / fs
-                windReelPhase += 2 * Double.pi * (1.5 + 7 * Double(windLevel)) / fs
-                if windMotorPhase > 2 * Double.pi { windMotorPhase -= 2 * Double.pi }
-                if windReelPhase > 2 * Double.pi { windReelPhase -= 2 * Double.pi }
+                let level = Double(windLevel)
                 windCounter += 1
                 if windCounter >= 64 {
                     windCounter = 0
-                    windBand.set(.bandPass, frequency: 500 + 2_500 * Double(windLevel), q: 1.4, sampleRate: fs)
+                    // Slow random walks: motor speed hunting, the rush's colour and loudness.
+                    windWobble = min(0.03, max(-0.03, windWobble * 0.995 + Double(noise.bipolar()) * 0.0015))
+                    windColour = min(1.45, max(0.65, windColour + Double(noise.bipolar()) * 0.02))
+                    windSwell = min(1.3, max(0.7, windSwell + noise.bipolar() * 0.015))
+                    let centre = (450 + 2_600 * level) * windColour * windCharacter.colour
+                    windBand.set(.bandPass, frequency: centre, q: 1.1 + 0.6 * Double(noise.unit()), sampleRate: fs)
+                    windAir.set(.highPass, frequency: 5_000 + 3_000 * windColour, q: 0.7, sampleRate: fs)
+                    // Now and then a guide squeals briefly.
+                    if windSqueal <= 0.0001, noise.unit() < Float(windCharacter.squeal * level * 64 / fs) {
+                        windSqueal = 1
+                        windSquealPitch = 2_400 + 2_200 * Double(noise.unit())
+                        windSquealDecay = Float(exp(-1 / ((0.12 + 0.5 * Double(noise.unit())) * fs / 64)))
+                        windSquealLevel = 0.003 + 0.009 * noise.unit()
+                    } else {
+                        windSqueal *= windSquealDecay
+                    }
                 }
-                let motor = Float(sin(windMotorPhase) + 0.35 * sin(2 * windMotorPhase)) * 0.02 * windLevel
-                let rush = windBand.process(noise.gaussian()) * 0.12 * windLevel * (1 + 0.35 * Float(sin(windReelPhase)))
-                ml += motor + rush * 0.9; mr += motor + rush
+                let motorHz = (windCharacter.motor + 110 * level) * (1 + windWobble)
+                windMotorPhase += 2 * Double.pi * motorHz / fs
+                // The two reels turn at different speeds, so their wobbles beat.
+                windReelPhase += 2 * Double.pi * (1.2 + 6.5 * level) * windCharacter.reelRatio / fs
+                windReelPhase2 += 2 * Double.pi * (1.6 + 8.5 * level) / fs
+                if windMotorPhase > 2 * Double.pi { windMotorPhase -= 2 * Double.pi }
+                if windReelPhase > 2 * Double.pi { windReelPhase -= 2 * Double.pi }
+                if windReelPhase2 > 2 * Double.pi { windReelPhase2 -= 2 * Double.pi }
+                let motor = Float(sin(windMotorPhase) + 0.35 * sin(2 * windMotorPhase) + 0.12 * sin(3 * windMotorPhase))
+                    * 0.016 * windLevel
+                let lopsided = 1 + windCharacter.imbalance * Float(sin(windReelPhase)) + 0.6 * windCharacter.imbalance * Float(sin(windReelPhase2))
+                let rush = windBand.process(noise.gaussian()) * 0.12 * windLevel * lopsided * windSwell
+                let air = windAir.process(noise.gaussian()) * 0.02 * windLevel * windSwell
+                var squeal: Float = 0
+                if windSqueal > 0.0001 {
+                    windSquealPhase += 2 * Double.pi * windSquealPitch * (1 + 0.004 * sin(windReelPhase * 3)) / fs
+                    if windSquealPhase > 2 * Double.pi { windSquealPhase -= 2 * Double.pi }
+                    // A quick swell, then fading out.
+                    let shape = windSqueal * (1 - windSqueal) * 4
+                    squeal = Float(sin(windSquealPhase)) * windSquealLevel * shape * windLevel
+                }
+                // The tape pack ticking against the shell: irregular, a few times a second.
+                if noise.unit() < Float((3 + 12 * level) / fs) * windCharacter.ticks {
+                    trigger(amplitude: (0.006 + 0.035 * noise.unit()) * windLevel, decayMs: 0.3 + 0.8 * noise.unit(), pan: noise.bipolar())
+                }
+                ml += motor + rush * 0.85 + air + squeal
+                mr += motor + rush + air * 0.9 + squeal * 0.8
             }
             left[i] = l + (nl * envelope + ml) * gain
             right[i] = r + (nr * envelope + mr) * gain

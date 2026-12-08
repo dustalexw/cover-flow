@@ -280,6 +280,13 @@ final class AnalogEmulationTests: XCTestCase {
         _ = run(dsp, seconds: 2)
         XCTAssertLessThan(rmsDB(run(dsp, seconds: 0.5).left[...]), -80, "spun down")
 
+        // Every wind sounds different.
+        dsp.apply(AnalogFXParameters(tapeColor: 1, windSpeed: -AnalogFXParameters.windSpeed))
+        let again = run(dsp, seconds: 1.5).left
+        XCTAssertGreaterThan(rmsDB(again[48_000...]), -45)
+        XCTAssertNotEqual(Array(again[24_000..<24_100]), Array(winding[24_000..<24_100]))
+        dsp.apply(AnalogFXParameters(tapeColor: 1))
+
         var settings = AnalogSettings()
         XCTAssertEqual(AnalogFXParameters.make(settings: settings, media: .cassette, playing: false, volume: 1, windSpeed: -16).windSpeed, -16)
         settings.enabled = false
