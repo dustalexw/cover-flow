@@ -146,13 +146,32 @@ through the whole queue and clunk in and out. The wind is synthesized fresh each
 motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack
 ticks against the shell, and now and then a guide squeals. The reels race. Playback carries on from the new place.
 
-**Format Artwork** (album menu, or right-click the Record/Cassette/Flip button) finds
-artwork from editions actually released on vinyl, cassette or CD: MusicBrainz lists the
-album's releases with their formats, and the Cover Art Archive has their scans. Pick a
-sleeve or J-card front, a back, and the record label, cassette or disc; they are shown when
-the album is displayed as that media. CDs also get TheAudioDB's and fanart.tv's disc art.
+**Flip** (F or Option-click) turns a record sleeve or cassette case over to its back, as a
+CD does: the edition's own back from Find Artwork Online when there is one, otherwise the
+album's. **Record** and **Cassette** slide the record out of its sleeve or the tape out of
+its case, or back in, on their own (a cassette without its case flips to side B instead).
 
-Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
+**Find Artwork Online…** (album menu) has CD, Vinyl and Cassette tabs at the top and opens
+on the media the album is shown as. Vinyl and cassette work just like CD, with the same
+search, previews and picks: choose a sleeve or J-card, a back, and the record label or
+tape. Only images of releases actually issued on that media are offered, never the CD's
+art: scans from the Cover Art Archive (MusicBrainz lists each release's formats) and, with a
+free Discogs personal access token in Settings, photos of releases Discogs catalogues as
+vinyl or cassette (Discogs doesn't label its other photos, so each is offered as a back and
+as a label or tape for you to pick). TheAudioDB and fanart.tv don't say which release their
+art shows, so they're off for editions. This application uses Discogs' API but is not
+affiliated with, sponsored or endorsed by Discogs. Edition artwork is kept apart from the album's own and shown when the album is
+displayed as that media.
+
+The two sound like themselves, not just CD plus noise. **Vinyl** gets a moving-magnet
+cartridge's tone (a little warmth and air, nothing above 18.5 kHz), bass cut to mono below
+150 Hz with slight crosstalk as records are, a trace of second-harmonic groove distortion,
+and the slow once-a-turn pitch sway of a slightly warped pressing (±0.07 % at 33⅓ or 45).
+**Cassettes** get the playback head's bump around 65 Hz, treble that saturates before the
+rest (emphasised into the tape and back out, so loud cymbals compress), a roll-off that
+depends on the tape (Type I from 11 kHz, Type II 14 kHz, Type IV 16.5 kHz), a head a hair off
+azimuth, random wow and flutter, and, on worn tape, brief dropouts where the treble
+fades for a moment. Noise follows the
 volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
 playback pauses. **Enable Physical Audio FX** turns all of it off. The effects are a
 4 ms insert after the player's mixer.
