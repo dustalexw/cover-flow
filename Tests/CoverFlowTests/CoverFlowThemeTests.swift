@@ -46,4 +46,18 @@ final class CoverFlowThemeTests: XCTestCase {
         XCTAssertEqual(light.scheme, .light)
         XCTAssertGreaterThanOrEqual(light.foreground.contrast(with: light.bottom), 4.4)
     }
+
+    func testSpinesPackIntoShelfRowsInOrderWithoutOverflowing() {
+        let cd = SpineMetrics.size(for: .cd).width
+        let widths = Array(repeating: cd, count: 10)
+        let fit = cd * 4 + SpineMetrics.spacing * 3
+        let rows = SpineMetrics.rows(widths: widths, available: fit)
+        XCTAssertEqual(rows, [0..<4, 4..<8, 8..<10])
+        XCTAssertEqual(SpineMetrics.rows(widths: [], available: 100), [])
+        // A spine wider than the shelf still gets a row of its own.
+        XCTAssertEqual(SpineMetrics.rows(widths: [50, 50], available: 20), [0..<1, 1..<2])
+        XCTAssertLessThan(SpineMetrics.size(for: .vinyl).width, cd)
+        XCTAssertGreaterThan(SpineMetrics.size(for: .vinyl).height, SpineMetrics.size(for: .cd).height)
+        XCTAssertLessThan(SpineMetrics.size(for: .cassette).height, SpineMetrics.size(for: .cd).height)
+    }
 }

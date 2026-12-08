@@ -182,6 +182,8 @@ enum SortOrder: String, CaseIterable, Identifiable {
 
 enum BrowseMode: String, CaseIterable, Identifiable {
     case coverFlow, grid
+    /// Albums as spines on shelves, like a CD rack.
+    case spines
     var id: String { rawValue }
 }
 

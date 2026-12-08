@@ -554,6 +554,16 @@ them (⇧T goes back). Grid view keeps the standard look.
 Text and controls keep readable contrast in every theme, and the window switches to light
 or dark to match the theme.
 
+## Spines
+
+**Spines** (the third browse button, or ⌘6) shows the collection as it looks on a rack:
+every album is a spine standing on a shelf, in the current sort order. CDs show jewel-case
+spines with a sliver of the cover at the top; albums shown as vinyl or cassettes (from the
+toolbar's media choice or the album's own) get thin record-jacket or tape-case spines.
+Hover pulls a spine forward, click shows its tracks, Shift- and Command-click select, ←/→
+move along the shelf, and the playing album is marked. The Cover Flow theme dresses the
+shelves too, so Realistic gives you walnut shelves and Sleek glossy black ones.
+
 ## Immersive artwork scenes
 
 In **Album View → Immersive**, artwork now extends across the viewing area.
@@ -660,7 +670,7 @@ Last.fm is optional: connecting sends track metadata and listening timestamps to
 | ⌥⌘→ / ⌥⌘← | Skip ±10 s |
 | ⌘↑ / ⌘↓ / ⌥⌘↓ | Volume up / down / mute |
 | ⌃⌘S / ⌃⌘R | Shuffle / repeat |
-| ⌘1 / ⌘2 | Cover Flow / Grid |
+| ⌘1 / ⌘2 / ⌘6 | Cover Flow / Grid / Spines |
 | ⌘3 / ⌘4 / ⌘F | Music visualizer / lyrics / search music |
 | ⌘U / ⌘L | Queue / show playing album |
 | ⇧⌘A | Album View; ⌥⌘1/2/3 Compact / Large / Immersive |

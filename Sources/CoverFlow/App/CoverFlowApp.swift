@@ -221,6 +221,8 @@ struct AppCommands: Commands {
                 .keyboardShortcut("1")
             Button("Grid") { state.browseMode = .grid }
                 .keyboardShortcut("2")
+            Button("Spines") { state.browseMode = .spines }
+                .keyboardShortcut("6")
             Button("Music Visualizer") { AppEnvironment.shared.visualizer.show() }
                 .keyboardShortcut("3")
             Button("Lyrics") { AppEnvironment.shared.lyricsWindow.show() }

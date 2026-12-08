@@ -24,9 +24,9 @@ struct RootView: View {
         return "\(album.artworkKey):\(album.title):\(album.artist):\(album.tintHex ?? ""):\(album.panelAppearance.key)"
     }
 
-    /// The Cover Flow theme applies while the carousel is showing; Grid keeps the standard look.
+    /// The Cover Flow theme applies to the carousel and the spines; Grid keeps the standard look.
     private var themeColors: CoverFlowThemeColors? {
-        guard state.browseMode == .coverFlow, !library.albums.isEmpty else { return nil }
+        guard state.browseMode != .grid, !library.albums.isEmpty else { return nil }
         return coverFlowTheme == .responsive ? responsiveColors : CoverFlowThemeColors.fixed(coverFlowTheme)
     }
 
@@ -43,6 +43,9 @@ struct RootView: View {
                         NoResultsView(query: state.searchText)
                     } else if state.browseMode == .coverFlow {
                         CoverFlowView(albums: albums, themeColors: themeColors)
+                    } else if state.browseMode == .spines {
+                        // The toolbar is see-through, so keep scrolled spines from sliding under it.
+                        SpineShelfView(albums: albums, themeColors: themeColors).clipped()
                     } else {
                         // The toolbar is see-through, so keep scrolled albums from sliding under it.
                         GridView(albums: albums).clipped()
@@ -161,9 +164,10 @@ struct RootView: View {
             Picker("Browse", selection: $state.browseMode) {
                 Image(systemName: "rectangle.stack").accessibilityLabel("Cover Flow").tag(BrowseMode.coverFlow)
                 Image(systemName: "square.grid.3x3").accessibilityLabel("Grid").tag(BrowseMode.grid)
+                Image(systemName: "books.vertical").accessibilityLabel("Spines").tag(BrowseMode.spines)
             }
             .pickerStyle(.segmented)
-            .help("Cover Flow (⌘1) or Grid (⌘2)")
+            .help("Cover Flow (⌘1), Grid (⌘2) or Spines (⌘6)")
         }
         ToolbarItem(placement: .principal) {
             if let p = library.importProgress {
@@ -193,7 +197,7 @@ struct RootView: View {
 
                 MediaSelector()
 
-                if state.browseMode == .coverFlow { CoverFlowThemeMenu() }
+                if state.browseMode != .grid { CoverFlowThemeMenu() }
 
                 Button { AppEnvironment.shared.visualizer.show() } label: {
                     Image(systemName: "waveform.path")
