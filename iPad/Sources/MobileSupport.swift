@@ -61,3 +61,8 @@ struct RoutePicker: UIViewRepresentable {
   }
   func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
+
+/// "iPad" or "iPhone", for text that names the device (the Files app calls its storage "On My iPad").
+enum MobileDevice {
+  static var name: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+}

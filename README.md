@@ -32,6 +32,29 @@ queue. Your original audio file stays on disk; removing the last track removes
 the empty album. On iPad, touch and hold a track for the same action; only the
 app’s imported copy is deleted.
 
+## Keep media organized (macOS)
+
+By default Cover Flow plays your files where they are. To keep your music in one
+place instead, open **Cover Flow → Settings… → Media Folder** and turn on
+**Keep media organized**:
+
+- **When importing**: **Copy files** (originals stay where they are) or **Move files**
+  (originals are moved; anything on a locked or read-only drive is copied instead).
+- **Location**: `~/Music/Cover Flow` by default; **Change…** picks another folder,
+  including one on an external drive.
+- Files are arranged as `Artist/Album/01 Title.ext` (`2-01 Title.ext` on multi-disc
+  albums). Folder names use the album artist, so compilations land in
+  `Various Artists`. Name clashes get a number (`01 Title 2.flac`), and a `.lrc`
+  lyric file beside a track comes along with it.
+- **Organize Existing Music…** brings in tracks you imported before turning the option
+  on, using the same copy/move choice. Karaoke versions prepared for moved tracks need
+  preparing again.
+
+Files already inside the media folder are left where they are, and a file that can’t
+be copied or moved keeps playing from its old location; the import report lists it.
+Removing a track from the collection never deletes its file. On iPad the app always
+keeps its own copies, so this option isn’t needed there.
+
 ## Karaoke
 
 Open **View → Karaoke** (⌘5) for lyrics, preparation and export.
@@ -109,6 +132,16 @@ Prepared audio is saved under `~/Library/Application Support/CoverFlow/Karaoke`
 and reused when the source and model are unchanged. **Export instrumental…** saves
 a WAV copy. This release includes an Apple-silicon processing runtime and uses
 CPU when Metal acceleration is unavailable. Model weights remain user-supplied.
+
+## iPhone and iPad projects
+
+Native iOS/iPadOS 17+ apps share the mobile player, lyrics, Files/iCloud import,
+AirPlay, background audio, native karaoke and visualizer. Open
+[iPhone/CoverFlow-iPhone.xcodeproj](iPhone/CoverFlow-iPhone.xcodeproj) or
+[iPad/CoverFlow-iPad.xcodeproj](iPad/CoverFlow-iPad.xcodeproj) and select your signing
+team to run on a device. Prepared project ZIPs include their native runtime;
+for a fresh checkout, run `./build-ios.command --project` (iPhone) or
+`./build-ipad.command --project` (iPad) first. See the [mobile guide](iPad/README.md).
 
 ## Download the macOS app
 
