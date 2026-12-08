@@ -149,9 +149,13 @@ ticks against the shell, and now and then a guide squeals. The reels race. Playb
 **Find Artwork Online…** (album menu) has CD, Vinyl and Cassette tabs at the top and opens
 on the media the album is shown as. Vinyl and cassette work just like CD, with the same
 search, previews and picks: choose a sleeve or J-card, a back, and the record label or
-tape. Only scans of releases actually issued on that media are offered (MusicBrainz lists
-each release's formats; the Cover Art Archive has the scans), never the CD's art: TheAudioDB
-and fanart.tv don't say which release their art shows, so they're off for editions. Edition artwork is kept apart from the album's own and shown when the album is
+tape. Only images of releases actually issued on that media are offered, never the CD's
+art: scans from the Cover Art Archive (MusicBrainz lists each release's formats) and, with a
+free Discogs personal access token in Settings, photos of releases Discogs catalogues as
+vinyl or cassette (Discogs doesn't label its other photos, so each is offered as a back and
+as a label or tape for you to pick). TheAudioDB and fanart.tv don't say which release their
+art shows, so they're off for editions. This application uses Discogs' API but is not
+affiliated with, sponsored or endorsed by Discogs. Edition artwork is kept apart from the album's own and shown when the album is
 displayed as that media.
 
 Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the

@@ -125,6 +125,8 @@ struct ArtworkDownloadView: View {
     @AppStorage("artworkDownload.useArchive") private var useArchive = true
     @AppStorage("artworkDownload.useAudioDB") private var useAudioDB = true
     @AppStorage("artworkDownload.useFanart") private var useFanart = true
+    @AppStorage("artworkDownload.useDiscogs") private var useDiscogs = true
+    @AppStorage(ExtraArtSettings.discogsTokenDefaultsKey) private var discogsToken = ""
     @State private var title: String
     @State private var artist: String
     /// CD (the album's own artwork), or a vinyl or cassette edition's.
@@ -208,7 +210,9 @@ struct ArtworkDownloadView: View {
     private var sources: [ArtSource] {
         var list: [ArtSource] = []
         if useArchive { list.append(.coverArtArchive) }
-        // Only the archive knows which release (and so which media) an image shows.
+        let discogs = useDiscogs && !discogsToken.trimmingCharacters(in: .whitespaces).isEmpty
+        if discogs { list.append(.discogs) }
+        // Only the archive and Discogs know which release (and so which media) an image shows.
         if isEdition { return list }
         if useAudioDB { list.append(.theAudioDB) }
         if useFanart && !fanartKey.trimmingCharacters(in: .whitespaces).isEmpty { list.append(.fanartTV) }
@@ -385,8 +389,12 @@ struct ArtworkDownloadView: View {
                 }
                     .buttonStyle(.borderedProminent).disabled(busy)
             }
-            Text("\(isEdition ? "\(format.label) artwork is kept apart from the album’s own and shown when the album is displayed as \(format.label.lowercased()). Only scans of releases issued on \(format.label.lowercased()) are offered (Cover Art Archive)." : saveDescription) Album search by MusicBrainz.")
+            Text("\(isEdition ? "\(format.label) artwork is kept apart from the album’s own and shown when the album is displayed as \(format.label.lowercased()). Only images of releases issued on \(format.label.lowercased()) are offered (Cover Art Archive, Discogs)." : saveDescription) Album search by MusicBrainz.")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if sources.contains(.discogs), let link = discogsPage {
+                // Discogs asks for this beside its data, linking to where it comes from.
+                Link("Data provided by Discogs", destination: link).font(.caption2)
+            }
         }
         .padding(24)
         #if os(macOS)
@@ -434,7 +442,10 @@ struct ArtworkDownloadView: View {
                         .help(fanartKey.isEmpty ? "Add a free fanart.tv API key in Settings › Back Covers & Disc Art to use it." : "Disc art and covers from fanart.tv")
                 }
                 .disabled(isEdition)
-                .help(isEdition ? "TheAudioDB and fanart.tv don’t say which release their art comes from (usually the CD), so \(format.label.lowercased()) art comes only from the Cover Art Archive’s scans of \(format.label.lowercased()) releases." : "")
+                .help(isEdition ? "TheAudioDB and fanart.tv don’t say which release their art comes from (usually the CD), so \(format.label.lowercased()) art comes only from \(format.label.lowercased()) releases in the Cover Art Archive and on Discogs." : "")
+                sourceToggle("Discogs", isOn: $useDiscogs, source: .discogs)
+                    .disabled(discogsToken.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .help(discogsToken.isEmpty ? "Add a free Discogs personal access token in Settings › Back Covers & Disc Art to use it." : "Photos of releases catalogued by format on Discogs. Its other photos aren’t labelled, so they’re offered as both backs and labels for you to pick.")
             }
         }
         .font(.callout)
@@ -559,9 +570,10 @@ struct ArtworkDownloadView: View {
         } else if sources.isEmpty {
             Text("Turn on at least one source.").font(.caption).foregroundStyle(.secondary)
         } else if tabCandidates.isEmpty && loading.isEmpty && isEdition {
+            let places = sources.contains(.discogs) ? "the Cover Art Archive or on Discogs" : "the Cover Art Archive"
             Text(candidates.isEmpty
-                 ? "No \(format.label.lowercased()) release of this album has artwork in the Cover Art Archive. Choose a file, or try another result."
-                 : "The \(format.label.lowercased()) releases in the Cover Art Archive have no \(label(tab).lowercased()) scan. Choose a file, or try another result.")
+                 ? "No \(format.label.lowercased()) release of this album has artwork in \(places).\(sources.contains(.discogs) ? "" : " A Discogs token (Settings) adds many more releases.") Choose a file, or try another result."
+                 : "The \(format.label.lowercased()) releases in \(places) have no \(label(tab).lowercased()) image. Choose a file, or try another result.")
                 .font(.caption).foregroundStyle(.secondary)
         } else if tabCandidates.isEmpty && loading.isEmpty {
             Text("No \(tab.label.lowercased()) found in the sources that are on. Choose a file, or try another result.")
@@ -735,6 +747,15 @@ struct ArtworkDownloadView: View {
         }
         autoPicked = []
         refreshSources()
+    }
+
+    /// The Discogs search for this album on this media, for the attribution link.
+    private var discogsPage: URL? {
+        var parts = URLComponents(string: "https://www.discogs.com/search/")
+        parts?.queryItems = [URLQueryItem(name: "q", value: "\(selected?.artist ?? artist) \(selected?.title ?? title)"),
+                             URLQueryItem(name: "type", value: "release"),
+                             URLQueryItem(name: "format_exact", value: MusicLookupClient.discogsFormat(format))]
+        return parts?.url
     }
 
     /// Another edition: its own choices, and each source asked again for its images.

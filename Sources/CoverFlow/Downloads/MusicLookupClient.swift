@@ -18,6 +18,9 @@ enum ArtSource: String, Sendable, Equatable, Hashable, CaseIterable {
     case coverArtArchive = "Cover Art Archive"
     case theAudioDB = "TheAudioDB"
     case fanartTV = "fanart.tv"
+    /// Releases catalogued by format (vinyl, cassette, CD) with their photos and scans.
+    /// Needs a free personal access token; used only for searches you start.
+    case discogs = "Discogs"
 }
 
 /// A back cover or disc image found online: a scan from the Cover Art Archive, or
@@ -69,6 +72,12 @@ enum ExtraArtSettings {
     static var fanartKey: String? {
         let key = (UserDefaults.standard.string(forKey: fanartKeyDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return key.isEmpty ? nil : key
+    }
+    /// Optional Discogs personal access token (discogs.com › Settings › Developers).
+    static let discogsTokenDefaultsKey = "artwork.discogsToken"
+    static var discogsToken: String? {
+        let token = (UserDefaults.standard.string(forKey: discogsTokenDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? nil : token
     }
 }
 
@@ -291,7 +300,7 @@ actor MusicLookupClient {
     /// Only image hosts of the art services are fetched, always over HTTPS.
     nonisolated static func safeURL(_ string: String?) -> URL? {
         guard let string, !string.isEmpty, var parts = URLComponents(string: string), let host = parts.host?.lowercased() else { return nil }
-        let trusted = ["coverartarchive.org", "archive.org", "theaudiodb.com", "fanart.tv"]
+        let trusted = ["coverartarchive.org", "archive.org", "theaudiodb.com", "fanart.tv", "discogs.com"]
         guard trusted.contains(where: { host == $0 || host.hasSuffix("." + $0) }) else { return nil }
         parts.scheme = "https"
         return parts.url
@@ -371,6 +380,7 @@ actor MusicLookupClient {
         case "www.theaudiodb.com", "theaudiodb.com": return (1, 2.1) // public key: 30 a minute
         case "lrclib.net": return (1, 0.35)
         case "coverartarchive.org", "webservice.fanart.tv": return (3, 0)
+        case "api.discogs.com": return (1, 1.05)                // 60 a minute with a token
         default: return (4, 0)                                  // image hosts (archive.org, r2.theaudiodb.com, assets.fanart.tv)
         }
     }
@@ -416,6 +426,9 @@ actor MusicLookupClient {
         var request = URLRequest(url: url)
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(accept ?? (host == "coverartarchive.org" ? "image/*" : "application/json"), forHTTPHeaderField: "Accept")
+        if host == "api.discogs.com", let token = ExtraArtSettings.discogsToken {
+            request.setValue("Discogs token=\(token)", forHTTPHeaderField: "Authorization")
+        }
         // Set the minimum gap even if the request fails.
         let gap = Self.limits(for: host).gap
         defer { if gap > 0 { nextRequest[host] = max(nextRequest[host] ?? .distantPast, Date().addingTimeInterval(gap)) } }
@@ -547,7 +560,7 @@ extension MusicLookupClient {
                        format: PhysicalMedia = .cd) async -> [ArtCandidate] {
         let group = match.id.uuidString.lowercased()
         let edition = format == .vinyl || format == .cassette
-        let cacheKey = "\(source.rawValue)|\(group)|\(source == .coverArtArchive && editions)|\(source == .coverArtArchive && edition ? format.rawValue : "")"
+        let cacheKey = "\(source.rawValue)|\(group)|\(source == .coverArtArchive && editions)|\(source == .discogs || (source == .coverArtArchive && edition) ? format.rawValue : "")"
         if let cached = candidateCache[cacheKey] { return cached }
         var result: [ArtCandidate] = []
         switch source {
@@ -556,6 +569,8 @@ extension MusicLookupClient {
             result = await formatEditionCandidates(match, format: format, limit: 12).filter { seen.insert($0.url).inserted }
         case .theAudioDB where edition, .fanartTV where edition:
             return []
+        case .discogs:
+            result = await discogsCandidates(title: match.title, artist: match.artist, format: format == .auto ? .cd : format)
         case .coverArtArchive:
             // The group's own index and the edition list are fetched at the same time.
             let indexURL = URL(string: "https://coverartarchive.org/release-group/\(group)")!
@@ -603,7 +618,8 @@ extension MusicLookupClient {
     /// mergeExtras (cut-outs unless the archive has scans of more discs), one per disc.
     nonisolated static func defaultChoices(_ candidates: [ArtCandidate]) -> (front: ArtCandidate?, back: ArtCandidate?, discs: [Int: ArtCandidate]) {
         let front = candidates.first { $0.kind == .front }
-        let back = candidates.first { $0.kind == .back && $0.source == .coverArtArchive } ?? candidates.first { $0.kind == .back }
+        // Discogs doesn't label its other photos, so they're never picked for you.
+        let back = candidates.first { $0.kind == .back && $0.source == .coverArtArchive } ?? candidates.first { $0.kind == .back && $0.source != .discogs }
         func perDisc(_ list: [ArtCandidate]) -> [Int: ArtCandidate] {
             var result: [Int: ArtCandidate] = [:]
             for item in list where result[item.disc ?? 1] == nil { result[item.disc ?? 1] = item }
@@ -810,5 +826,94 @@ extension MusicLookupClient {
                     .filter { !$0.isEmpty }
                 return (release.id.lowercased(), parts.joined(separator: " · "))
             }
+    }
+}
+
+// MARK: - Discogs
+
+extension MusicLookupClient {
+    nonisolated static func discogsFormat(_ format: PhysicalMedia) -> String {
+        switch format {
+        case .vinyl: return "Vinyl"
+        case .cassette: return "Cassette"
+        case .cd, .auto: return "CD"
+        }
+    }
+
+    nonisolated static func discogsSearchURL(title: String, artist: String, format: PhysicalMedia) -> URL {
+        var parts = URLComponents(string: "https://api.discogs.com/database/search")!
+        parts.queryItems = [URLQueryItem(name: "type", value: "release"),
+                            URLQueryItem(name: "format", value: discogsFormat(format)),
+                            URLQueryItem(name: "release_title", value: title.trimmingCharacters(in: .whitespacesAndNewlines)),
+                            URLQueryItem(name: "artist", value: artist.trimmingCharacters(in: .whitespacesAndNewlines)),
+                            URLQueryItem(name: "per_page", value: "15")]
+        return parts.url!
+    }
+
+    /// Releases in a Discogs search, those with pictures first: id and a label like
+    /// "1983 · US · Cassette, Album".
+    nonisolated static func parseDiscogsSearch(_ data: Data) throws -> [(id: Int, label: String)] {
+        struct Search: Decodable { let results: [Result] }
+        struct Result: Decodable {
+            let id: Int
+            let type: String?
+            let year: String?
+            let country: String?
+            let format: [String]?
+            let cover_image: String?
+        }
+        guard let search = try? JSONDecoder().decode(Search.self, from: data) else { throw MusicLookupError.invalidResponse }
+        let releases = search.results.filter { ($0.type ?? "release") == "release" }
+        func pictured(_ r: Result) -> Bool { !(r.cover_image ?? "").isEmpty && !(r.cover_image ?? "").hasSuffix("spacer.gif") }
+        return (releases.filter(pictured) + releases.filter { !pictured($0) }).map { r in
+            let parts = [r.year ?? "", r.country ?? "", (r.format ?? []).prefix(3).joined(separator: ", ")].filter { !$0.isEmpty }
+            return (r.id, parts.joined(separator: " · "))
+        }
+    }
+
+    /// A Discogs release's images. The primary image is the front; Discogs doesn't say
+    /// what the others show (usually the back, then labels or the tape), so each is
+    /// offered as a back and as a record label / tape for you to pick.
+    nonisolated static func parseDiscogsRelease(_ data: Data, label: String) throws -> [ArtCandidate] {
+        struct Release: Decodable { let images: [Image]? }
+        struct Image: Decodable { let type: String?; let uri: String?; let uri150: String? }
+        guard let release = try? JSONDecoder().decode(Release.self, from: data) else { throw MusicLookupError.invalidResponse }
+        var result: [ArtCandidate] = []
+        for (i, image) in (release.images ?? []).enumerated() {
+            guard let url = CoverArtExtra.safeURL(image.uri) else { continue }
+            let preview = CoverArtExtra.safeURL(image.uri150)
+            if image.type == "primary" {
+                result.append(ArtCandidate(kind: .front, disc: nil, url: url, previewURL: preview, source: .discogs, note: label))
+            } else {
+                // The same picture in two places: a fragment keeps the two offers apart.
+                let note = [label, "photo \(i + 1)"].filter { !$0.isEmpty }.joined(separator: " · ")
+                for (kind, tag) in [(ArtworkKind.back, "back"), (.disc, "disc")] {
+                    guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { continue }
+                    parts.fragment = tag
+                    if let tagged = parts.url {
+                        result.append(ArtCandidate(kind: kind, disc: kind == .disc ? 1 : nil, url: tagged, previewURL: preview, source: .discogs, note: note))
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /// Fronts and other photos from up to six Discogs releases of the album on `format`.
+    /// Needs a personal access token (Settings); without one there is nothing.
+    func discogsCandidates(title: String, artist: String, format: PhysicalMedia) async -> [ArtCandidate] {
+        guard ExtraArtSettings.discogsToken != nil else { return [] }
+        let search = Self.discogsSearchURL(title: title, artist: artist, format: format)
+        guard let data = try? await fetch(search, limit: 2 * 1024 * 1024),
+              let releases = try? Self.parseDiscogsSearch(data) else { return [] }
+        var result: [ArtCandidate] = []
+        for release in releases.prefix(6) {
+            if Task.isCancelled { break }
+            let url = URL(string: "https://api.discogs.com/releases/\(release.id)")!
+            if let data = try? await fetch(url, limit: 2 * 1024 * 1024) {
+                result += (try? Self.parseDiscogsRelease(data, label: release.label)) ?? []
+            }
+        }
+        return result
     }
 }

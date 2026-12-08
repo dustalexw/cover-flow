@@ -420,6 +420,41 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertThrowsError(try MusicLookupClient.parseFormatEditions(Data("nope".utf8), format: .vinyl))
     }
 
+    func testDiscogsReleasesAndPhotos() throws {
+        let search = """
+        {"results": [
+          {"id": 11, "type": "release", "year": "1985", "country": "US", "format": ["Cassette", "Album"], "cover_image": "https://st.discogs.com/images/spacer.gif"},
+          {"id": 22, "type": "master", "year": "1984"},
+          {"id": 33, "type": "release", "year": "1984", "country": "UK", "format": ["Cassette"], "cover_image": "https://i.discogs.com/a.jpg"}
+        ]}
+        """
+        let releases = try MusicLookupClient.parseDiscogsSearch(Data(search.utf8))
+        XCTAssertEqual(releases.map(\.id), [33, 11], "pictured releases first, masters left out")
+        XCTAssertEqual(releases.last?.label, "1985 · US · Cassette, Album")
+        let url = MusicLookupClient.discogsSearchURL(title: "Geogaddi", artist: "Boards of Canada", format: .cassette)
+        XCTAssertTrue(url.absoluteString.contains("format=Cassette"))
+        XCTAssertTrue(url.absoluteString.contains("type=release"))
+
+        let release = """
+        {"images": [
+          {"type": "primary", "uri": "https://i.discogs.com/front.jpg", "uri150": "https://i.discogs.com/front-150.jpg"},
+          {"type": "secondary", "uri": "https://i.discogs.com/other.jpg", "uri150": "https://i.discogs.com/other-150.jpg"},
+          {"type": "secondary", "uri": "https://evil.example/x.jpg"}
+        ]}
+        """
+        let photos = try MusicLookupClient.parseDiscogsRelease(Data(release.utf8), label: "1984 · UK")
+        XCTAssertEqual(photos.filter { $0.kind == .front }.map(\.url.absoluteString), ["https://i.discogs.com/front.jpg"])
+        // An unlabelled photo is offered as both, kept apart, and never picked for you.
+        XCTAssertEqual(photos.filter { $0.kind == .back }.count, 1)
+        XCTAssertEqual(photos.filter { $0.kind == .disc }.count, 1)
+        XCTAssertEqual(Set(photos.map(\.url)).count, photos.count)
+        XCTAssertTrue(photos.allSatisfy { $0.source == .discogs && $0.url.host == "i.discogs.com" })
+        let picks = MusicLookupClient.defaultChoices(photos)
+        XCTAssertEqual(picks.front?.source, .discogs)
+        XCTAssertNil(picks.back)
+        XCTAssertTrue(picks.discs.isEmpty)
+    }
+
     func testEditionArtworkIsKeptApartFromDiscArtAndDecodesOldLibraries() throws {
         var record = album()
         XCTAssertNil(try JSONDecoder().decode(Album.self, from: JSONEncoder().encode(record)).formatImages)
