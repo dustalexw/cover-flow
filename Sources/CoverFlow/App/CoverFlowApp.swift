@@ -195,6 +195,7 @@ struct AppCommands: Commands {
     @ObservedObject var library: LibraryStore
     @ObservedObject var albumView: AlbumViewController
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
+    @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -220,6 +221,8 @@ struct AppCommands: Commands {
                 .keyboardShortcut("1")
             Button("Grid") { state.browseMode = .grid }
                 .keyboardShortcut("2")
+            Button("Spines") { state.browseMode = .spines }
+                .keyboardShortcut("6")
             Button("Music Visualizer") { AppEnvironment.shared.visualizer.show() }
                 .keyboardShortcut("3")
             Button("Lyrics") { AppEnvironment.shared.lyricsWindow.show() }
@@ -253,6 +256,11 @@ struct AppCommands: Commands {
                 Button("Compact") { albumView.apply(.compact) }.keyboardShortcut("1", modifiers: [.command, .option])
                 Button("Large") { albumView.apply(.large) }.keyboardShortcut("2", modifiers: [.command, .option])
                 Button("Immersive") { albumView.apply(.immersive) }.keyboardShortcut("3", modifiers: [.command, .option])
+            }
+            Menu("Cover Flow Theme") {
+                CoverFlowThemePicker(theme: $coverFlowTheme)
+                    .pickerStyle(.inline)
+                    .labelsHidden()
             }
             Divider()
         }

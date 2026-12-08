@@ -555,6 +555,34 @@ Search metadata goes to [LRCLIB](https://lrclib.net/docs) or
 [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API). Audio files
 are not uploaded. Coverage and lyric timing depend on the selected recording.
 
+## Cover Flow themes
+
+Choose a theme for the Cover Flow carousel from the palette button in the toolbar,
+**View › Cover Flow Theme**, or Settings, or press **T** in Cover Flow to step through
+them (⇧T goes back). Grid view keeps the standard look.
+
+- **Standard** follows the app theme with a quiet tint from the album you're browsing.
+- **Responsive** takes its background, text and control colors from the album in the
+  centre and changes as you browse.
+- **Midnight, Paper, Ember, Ocean, Forest and Rose** are fixed color themes.
+- **Sleek, Minimal and Realistic** stand your records, CDs and tapes on a shelf so the
+  carousel looks like a physical collection: a glossy black shelf with a deep reflection,
+  a plain white shelf with no reflection or texture, or a lamp-lit walnut shelf against a
+  plaster wall. Side covers stand on the shelf too.
+
+Text and controls keep readable contrast in every theme, and the window switches to light
+or dark to match the theme.
+
+## Spines
+
+**Spines** (the third browse button, or ⌘6) shows the collection as it looks on a rack:
+every album is a spine standing on a shelf, in the current sort order. CDs show jewel-case
+spines with a sliver of the cover at the top; albums shown as vinyl or cassettes (from the
+toolbar's media choice or the album's own) get thin record-jacket or tape-case spines.
+Hover pulls a spine forward, click shows its tracks, Shift- and Command-click select, ←/→
+move along the shelf, and the playing album is marked. The Cover Flow theme dresses the
+shelves too, so Realistic gives you walnut shelves and Sleek glossy black ones.
+
 ## Immersive artwork scenes
 
 In **Album View → Immersive**, artwork now extends across the viewing area.
@@ -661,11 +689,12 @@ Last.fm is optional: connecting sends track metadata and listening timestamps to
 | ⌥⌘→ / ⌥⌘← | Skip ±10 s |
 | ⌘↑ / ⌘↓ / ⌥⌘↓ | Volume up / down / mute |
 | ⌃⌘S / ⌃⌘R | Shuffle / repeat |
-| ⌘1 / ⌘2 | Cover Flow / Grid |
+| ⌘1 / ⌘2 / ⌘6 | Cover Flow / Grid / Spines |
 | ⌘3 / ⌘4 / ⌘F | Music visualizer / lyrics / search music |
 | ⌘U / ⌘L | Queue / show playing album |
 | ⇧⌘A | Album View; ⌥⌘1/2/3 Compact / Large / Immersive |
 | In Album View | Space, ←/→, 1/2/3 sizes, F artwork focus, Esc exit Immersive / close |
+| In Cover Flow | T / ⇧T next / previous theme |
 
 ## Brand assets
 
