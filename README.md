@@ -135,7 +135,12 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
 
 **Hands on.** Grab the playing record (it's out of its sleeve while the album plays) and
 turn it: the music follows your hand both ways, back through what has played and forward
-up to ten seconds past where you grabbed it, and plays on from wherever you let go. A playing cassette gets **Rewind** and **Fast Forward**
+up to ten seconds past where you grabbed it, and plays on from wherever you let go. It
+sounds like a turntable under a DJ's hand: the pickup's output follows the speed, so a slow
+drag is quiet and dark, a fast flick is loud, and each change of direction cuts through
+silence, with the needle's grit and crackle and a little drive. The playing cassette works
+the same way: drag across its window to scrub the tape past the head (muffled when slow,
+with hiss), and the reels follow. A playing cassette gets **Rewind** and **Fast Forward**
 buttons beside Play: they latch like a deck's (click again, or Play, to stop), wind at 16×
 through the whole queue and clunk in and out. The wind is synthesized fresh each time: the
 motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack

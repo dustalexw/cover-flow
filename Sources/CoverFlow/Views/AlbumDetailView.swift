@@ -172,39 +172,11 @@ struct AlbumDetailView: View {
                 .buttonStyle(AlbumDetailButtonStyle(palette: colors))
             Button { player.play(albumID: album.id, shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
                 .buttonStyle(AlbumDetailButtonStyle(palette: colors))
-            Menu {
-                Button("Play Next") { player.playNext(album.trackIDs) }
-                Button("Add to Queue") { player.addToQueue(album.trackIDs) }
-                Divider()
-                Button("Edit Album Info…") { state.editAlbum = IDRef(id: album.id) }
-                Button("Colors & Scene…") { state.appearanceAlbum = IDRef(id: album.id) }
-                Button("Find Artwork Online…") { downloadKind = .front; downloadArtwork = true }
-                if !album.isDemo {
-                    Button("Find Back Cover & Disc Art Online…") { downloadKind = library.album(album.id)?.backImage == nil ? .back : .disc; downloadArtwork = true }
-                    Button("Fill In Missing Back & Disc Art Automatically") { library.findExtraArt([album.id]) }
-                        .disabled(library.importProgress != nil)
-                }
-                CustomArtworkMenu(album: album)
-                FormatArtworkMenu(album: album, request: $formatArt)
-                if album.hasArtwork && !album.isDemo { Button("Remove Artwork") { library.removeArtwork(album.id) } }
-                if album.hasExtraImages { Button(album.bookletPages.isEmpty ? "Remove Back & Disc Art" : "Remove Back, Disc & Booklet Art") { library.removeExtraImages(album.id) } }
-                Divider()
-                Button("Remove from Collection…", role: .destructive) { state.confirmRemoval = IDRef(id: album.id) }
-            } label: {
-                Text(" ").frame(width: 18, height: 14)
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden)
-            .frame(width: 30, height: 26)
-            .background(colors.foreground.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-            // AppKit's borderless Menu drops Shape-only labels. Draw the dots
-            // above the native menu instead, without intercepting its clicks.
-            .overlay {
-                HStack(spacing: 3) {
-                    ForEach(0..<3) { _ in Circle().fill(colors.foreground.color).frame(width: 3, height: 3) }
-                }
-                .allowsHitTesting(false).accessibilityHidden(true)
-            }
-            .accessibilityLabel("More actions")
+            // Its own view, compared by value: the panel redraws with every playback tick,
+            // and rebuilding an open menu closes its submenus.
+            AlbumMoreMenu(album: album, colors: colors, player: player, formatArt: $formatArt,
+                          downloadArtwork: $downloadArtwork, downloadKind: $downloadKind)
+                .equatable()
             Spacer()
             Button { state.appearanceAlbum = IDRef(id: album.id) } label: {
                 Label("Colors & Scene", systemImage: "paintpalette")
@@ -518,5 +490,58 @@ struct CustomArtworkMenu: View {
             }
             Button("Booklet Pages…") { library.chooseBookletPages(for: album.id) }
         }
+    }
+}
+
+/// The album panel's "…" menu.
+private struct AlbumMoreMenu: View, Equatable {
+    let album: Album
+    let colors: AlbumDetailPalette
+    /// Not observed: playback ticks must not rebuild the open menu.
+    let player: PlayerEngine
+    @Binding var formatArt: FormatArtworkRequest?
+    @Binding var downloadArtwork: Bool
+    @Binding var downloadKind: ArtworkKind
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var state: AppState
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.album == rhs.album && lhs.colors == rhs.colors && lhs.player === rhs.player
+    }
+
+    var body: some View {
+        Menu {
+            Button("Play Next") { player.playNext(album.trackIDs) }
+            Button("Add to Queue") { player.addToQueue(album.trackIDs) }
+            Divider()
+            Button("Edit Album Info…") { state.editAlbum = IDRef(id: album.id) }
+            Button("Colors & Scene…") { state.appearanceAlbum = IDRef(id: album.id) }
+            Button("Find Artwork Online…") { downloadKind = .front; downloadArtwork = true }
+            if !album.isDemo {
+                Button("Find Back Cover & Disc Art Online…") { downloadKind = library.album(album.id)?.backImage == nil ? .back : .disc; downloadArtwork = true }
+                Button("Fill In Missing Back & Disc Art Automatically") { library.findExtraArt([album.id]) }
+                    .disabled(library.importProgress != nil)
+            }
+            CustomArtworkMenu(album: album)
+            FormatArtworkMenu(album: album, request: $formatArt)
+            if album.hasArtwork && !album.isDemo { Button("Remove Artwork") { library.removeArtwork(album.id) } }
+            if album.hasExtraImages { Button(album.bookletPages.isEmpty ? "Remove Back & Disc Art" : "Remove Back, Disc & Booklet Art") { library.removeExtraImages(album.id) } }
+            Divider()
+            Button("Remove from Collection…", role: .destructive) { state.confirmRemoval = IDRef(id: album.id) }
+        } label: {
+            Text(" ").frame(width: 18, height: 14)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .frame(width: 30, height: 26)
+        .background(colors.foreground.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+        // AppKit's borderless Menu drops Shape-only labels. Draw the dots
+        // above the native menu instead, without intercepting its clicks.
+        .overlay {
+            HStack(spacing: 3) {
+                ForEach(0..<3) { _ in Circle().fill(colors.foreground.color).frame(width: 3, height: 3) }
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .accessibilityLabel("More actions")
     }
 }

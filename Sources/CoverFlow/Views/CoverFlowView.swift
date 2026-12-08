@@ -451,7 +451,8 @@ struct CoverItem: View {
                         .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)
                 } else if media == .cassette {
                     CassettePackage(album: album, size: size, look: look, out: mediaOut,
-                                    isPlayingAlbum: isPlayingAlbum, reduceMotion: reduceMotion)
+                                    isPlayingAlbum: isPlayingAlbum, reduceMotion: reduceMotion,
+                                    scrubbable: isPlayingAlbum && emphasis > 0.98)
                         .colorMultiply(Color(white: 1 - (scheme == .dark ? 0.4 : 0.22) * shade))
                         .background(Color.black.opacity(0.001))
                         .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)

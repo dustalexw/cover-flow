@@ -308,6 +308,55 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertFalse(dsp.scratchActive)
     }
 
+    /// Moves a grabbed record (or tape) back at `speed` for 0.4 s over `hertz` and returns the sound.
+    private func scratchStroke(speed: Double, hertz: Double, tape: Bool) -> [Float] {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters())
+        let fs = dsp.sampleRate
+        _ = run(dsp, seconds: 1) { Float(sin(2 * Double.pi * hertz * Double($0) / fs)) * 0.5 }
+        dsp.setScratch(ScratchControl(active: true, offsetSeconds: 0, tape: tape))
+        var out: [Float] = []
+        for step in 1...40 {
+            dsp.setScratch(ScratchControl(active: true, offsetSeconds: -speed * 0.01 * Double(step), tape: tape))
+            out += run(dsp, seconds: 0.01).left
+        }
+        return Array(out[4_800...])
+    }
+
+    func testScratchSoundsLikeAHandOnTheRecord() {
+        // A slow drag is quieter and darker than a stroke at full speed.
+        let slow = rmsDB(scratchStroke(speed: 0.25, hertz: 440, tape: false)[...])
+        let fast = rmsDB(scratchStroke(speed: 1, hertz: 440, tape: false)[...])
+        XCTAssertGreaterThan(fast - slow, 8, "the pickup's output follows the speed")
+        // A tape head scrubbed slowly is more muffled than a stylus.
+        let vinyl = rmsDB(scratchStroke(speed: 0.25, hertz: 6_000, tape: false)[...])
+        let tape = rmsDB(scratchStroke(speed: 0.25, hertz: 6_000, tape: true)[...])
+        XCTAssertLessThan(tape, vinyl - 4)
+
+        // Over silence the needle still grates while it moves, and is quiet when held.
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters())
+        _ = run(dsp, seconds: 1)
+        dsp.setScratch(ScratchControl(active: true, offsetSeconds: 0))
+        var grit: [Float] = []
+        for step in 1...30 {
+            dsp.setScratch(ScratchControl(active: true, offsetSeconds: -0.01 * Double(step)))
+            grit += run(dsp, seconds: 0.01).left
+        }
+        XCTAssertGreaterThan(rmsDB(grit[4_800...]), -60)
+        let held = run(dsp, seconds: 0.5).left
+        XCTAssertLessThan(rmsDB(held[12_000...]), -70)
+
+        // Grabbed while playing, the record is braked to a stop rather than cut.
+        let braked = AnalogDSP()
+        braked.apply(AnalogFXParameters())
+        _ = run(braked, seconds: 1) { Float(sin(2 * Double.pi * 440 * Double($0) / braked.sampleRate)) * 0.5 }
+        braked.setScratch(ScratchControl(active: true, offsetSeconds: 0, fromSpeed: 1))
+        XCTAssertEqual(braked.scratchVelocity, 1, accuracy: 1e-9)
+        _ = run(braked, seconds: 0.1)
+        XCTAssertLessThan(abs(braked.scratchVelocity), 0.01)
+    }
+
     func testWindingSoundsAndClunks() {
         let dsp = AnalogDSP()
         dsp.apply(AnalogFXParameters(tapeColor: 1))

@@ -544,12 +544,15 @@ struct CassettePackage: View {
     let out: Bool
     let isPlayingAlbum: Bool
     let reduceMotion: Bool
+    /// The playing cassette, centred: its tape can be dragged past the head by hand.
+    var scrubbable = false
 
     var body: some View {
         Group {
             if look.cased {
                 ZStack {
-                    CassetteBody(album: album, width: size * 0.9, shell: look.shell, isPlayingAlbum: isPlayingAlbum, side: "A")
+                    CassetteBody(album: album, width: size * 0.9, shell: look.shell, isPlayingAlbum: isPlayingAlbum, side: "A",
+                                 scrubbable: scrubbable && out)
                         .rotationEffect(.degrees(out ? 0 : -90))
                         .offset(x: out ? size * 0.52 : 0)
                         .opacity(out ? 1 : 0)
@@ -561,7 +564,8 @@ struct CassettePackage: View {
             } else {
                 // Bare: the cassette rests on the shelf; turning it over shows side B.
                 FlippableCover(angle: out ? 180 : 0, reduceMotion: reduceMotion) {
-                    CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: isPlayingAlbum, side: "A", onShelf: true)
+                    CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: isPlayingAlbum, side: "A", onShelf: true,
+                                 scrubbable: scrubbable && !out)
                 } back: {
                     CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: false, side: "B", onShelf: true)
                 }
@@ -693,6 +697,7 @@ struct CassetteBody: View {
     let side: String
     /// Sit at the bottom of a square (bare, on the Cover Flow shelf) instead of centred.
     var onShelf = false
+    var scrubbable = false
 
     var body: some View {
         let mm = width / 100
@@ -708,6 +713,9 @@ struct CassetteBody: View {
             }
             CassetteLabel(album: album, mm: mm, shell: shell, side: side)
             CassetteScrews(mm: mm)
+            if scrubbable && isPlayingAlbum {
+                TapeScrubHandle(mm: mm)
+            }
         }
         .frame(width: width, height: height)
         .shadow(color: .black.opacity(0.4), radius: mm * 1.5, y: mm * 0.8)
@@ -868,6 +876,49 @@ private struct CassetteScrews: View {
 }
 
 /// The reels for the playing album, driven by the playback position through the whole album.
+/// Drag the tape past the head by hand: right plays on, left goes back, at the speed
+/// of the hand (a cassette's tape moves 4.76 cm a second, so half its width is about a
+/// second of music). Let go to play on from there.
+private struct TapeScrubHandle: View {
+    let mm: CGFloat
+    @EnvironmentObject private var player: PlayerEngine
+    @State private var scrubbing = false
+    @State private var hovering = false
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.001))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .local)
+                .onChanged { value in
+                    if !scrubbing {
+                        scrubbing = true
+                        player.beginScratch(tape: true)
+                        NSCursor.closedHand.set()
+                    }
+                    player.scratch(to: Double(value.translation.width / mm) / TapeReels.tapeSpeed)
+                }
+                .onEnded { _ in
+                    scrubbing = false
+                    player.endScratch()
+                    if hovering { NSCursor.openHand.set() }
+                })
+            .onHover { inside in
+                hovering = inside
+                if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+            }
+            .onDisappear {
+                if scrubbing { player.endScratch(); scrubbing = false }
+                if hovering { NSCursor.pop(); hovering = false }
+            }
+            // The window and the tape across the head, not the whole shell.
+            .frame(width: 84 * mm, height: 50 * mm)
+            .position(x: 50 * mm, y: 38 * mm)
+            .help("Drag the tape sideways to scrub it past the head: right to go on, left to go back. Let go to play on from there.")
+            .accessibilityHidden(true)
+    }
+}
+
 private struct LiveCassetteReels: View {
     let album: Album
     let mm: CGFloat
@@ -905,7 +956,7 @@ private struct LiveCassetteReels: View {
         let tracks = library.tracks(of: album)
         TimelineView(.animation(minimumInterval: nil, paused: !anchor.running && player.tapeWind == nil)) { context in
             let seconds = windingSeconds(at: context.date, tracks: tracks, total: timing.total)
-                ?? timing.before + anchor.position(at: context.date)
+                ?? timing.before + (player.scratchTime ?? anchor.position(at: context.date))
             let angles = TapeReels.angles(seconds: seconds, total: timing.total)
             CassetteReels(mm: mm, shell: shell, progress: timing.total > 0 ? seconds / timing.total : 0,
                           feedAngle: angles.feed, takeUpAngle: angles.takeUp)

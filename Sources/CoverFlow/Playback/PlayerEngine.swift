@@ -235,10 +235,13 @@ final class PlayerEngine: ObservableObject {
     // MARK: Turntable
 
     @Published private(set) var isScratching = false { didSet { refreshAnalogFX() } }
+    /// Where in the track the hand has the record (or tape) while scratching.
+    @Published private(set) var scratchTime: Double?
     private struct ScratchSession {
         let id = UUID()
         let startTime: Double
         let resume: Bool
+        let tape: Bool
         var offset = 0.0
         /// How far ahead of the grab the decoded music reaches (0 until it's ready).
         var aheadSeconds = 0.0
@@ -248,16 +251,18 @@ final class PlayerEngine: ObservableObject {
     /// How much music past the grab is decoded so the record can be pushed forward.
     static let scratchLookahead = 10.0
 
-    /// The hand lands on the record: the music stops following the player and follows
-    /// the hand instead (see `scratch(to:)`).
-    func beginScratch() {
+    /// The hand lands on the record (or the tape): the music stops following the player
+    /// and follows the hand instead (see `scratch(to:)`). `tape` scrubs past a tape head
+    /// instead of dragging a stylus through a groove.
+    func beginScratch(tape: Bool = false) {
         player.synchronize()
         guard hasTrack, tapeWind == nil, scratchSession == nil else { return }
         let resume = isPlaying
-        let session = ScratchSession(startTime: currentTime, resume: resume)
+        let session = ScratchSession(startTime: currentTime, resume: resume, tape: tape)
         scratchSession = session
         player.setScratchFuture(nil)
-        player.setScratch(ScratchControl(active: true, offsetSeconds: 0))
+        player.setScratch(ScratchControl(active: true, offsetSeconds: 0, tape: tape, fromSpeed: resume ? 1 : 0))
+        scratchTime = session.startTime
         isScratching = true
         if isPlaying { pause() }
         // Decode what comes next, so the record can be pushed forwards as well as back.
@@ -292,7 +297,8 @@ final class PlayerEngine: ObservableObject {
         // Not before the start of the track, nor past the music decoded ahead.
         session.offset = min(session.aheadSeconds, max(-session.startTime, offsetSeconds))
         scratchSession = session
-        player.setScratch(ScratchControl(active: true, offsetSeconds: session.offset))
+        player.setScratch(ScratchControl(active: true, offsetSeconds: session.offset, tape: session.tape))
+        scratchTime = session.startTime + session.offset
     }
 
     /// The hand lets go: playback carries on from where the record was left.
@@ -304,6 +310,7 @@ final class PlayerEngine: ObservableObject {
         if session.resume { playbackRequested = true; player.play() }
         player.setScratch(ScratchControl(active: false, offsetSeconds: 0))
         player.setScratchFuture(nil)
+        scratchTime = nil
         isScratching = false
     }
 

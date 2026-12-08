@@ -266,6 +266,10 @@ final class ScratchFuture: @unchecked Sendable {
 struct ScratchControl: Equatable, Sendable {
     var active = false
     var offsetSeconds = 0.0
+    /// Scrub tape past a head (muffled when slow, hiss) instead of a stylus in a groove.
+    var tape = false
+    /// How fast the music was moving when grabbed (1 while playing): the hand brakes it.
+    var fromSpeed = 0.0
 }
 
 /// A transposed direct form II biquad (RBJ cookbook coefficients).
@@ -382,7 +386,22 @@ final class AnalogDSP {
     /// Music just ahead of the grab, so the record can be pushed forward as well.
     var scratchFuture: ScratchFuture?
     private var scratchGain: Float = 0, scratchFadeStep: Float = 0
-    private var scratchFollow = 0.0
+    /// The record follows the hand like a critically damped spring, so the coarse steps
+    /// of a mouse turn into a smooth speed. Speed 1 is normal playback.
+    private var scratchOmega = 0.0
+    private(set) var scratchVelocity = 0.0
+    private var scratchLimits = (0.0, 0.0)
+    private var scratchTape = false
+    /// The sound of the hand on the record: how loud the pickup is at this speed (a
+    /// magnetic cartridge, like a tape head, puts out more the faster it moves), a
+    /// low-pass that follows the speed, and the needle's grit.
+    private var scratchLevel: Float = 0, scratchLevelStep: Float = 0
+    private var scratchTone: (Float, Float, Float, Float) = (0, 0, 0, 0)
+    private var scratchToneCoefficient: Float = 1
+    private var scratchCounter = 0
+    private var scratchGrit = Biquad(), scratchRub = Biquad()
+    private var scratchCrackle: Float = 0, scratchCrackleDecay: Float = 0
+    private var scratchDirection = 0.0, scratchPeak = 0.0
     private var scratchDC: (Float, Float, Float, Float) = (0, 0, 0, 0)
 
     // Tape winding.
@@ -434,7 +453,11 @@ final class AnalogDSP {
         historyR.update(repeating: 0, count: Self.historyLength)
         historyWrite = 0; historyCount = 0
         scratchFadeStep = Float(1 / (0.005 * sampleRate))
-        scratchFollow = 1 - exp(-1 / (0.012 * sampleRate))
+        scratchOmega = 1 / (0.006 * sampleRate)
+        scratchLevelStep = Float(1 - exp(-1 / (0.0015 * sampleRate)))
+        scratchCrackleDecay = Float(exp(-1 / (0.0004 * sampleRate)))
+        scratchGrit = Biquad(.bandPass, frequency: 2_500, q: 0.8, sampleRate: sampleRate)
+        scratchRub = Biquad(.highPass, frequency: 2_000, q: 0.7, sampleRate: sampleRate)
         windRise = Float(1 - exp(-1 / (0.35 * sampleRate)))
         windFall = Float(1 - exp(-1 / (0.2 * sampleRate)))
         windBand = Biquad(.bandPass, frequency: 500, q: 1.4, sampleRate: sampleRate)
@@ -498,13 +521,19 @@ final class AnalogDSP {
     func setScratch(_ control: ScratchControl) {
         if control.active && !scratchActive {
             scratchPosition = 0; scratchDC = (0, 0, 0, 0)
+            scratchVelocity = min(2, max(0, control.fromSpeed.isFinite ? control.fromSpeed : 0))
+            scratchLevel = Float(scratchVelocity)
+            scratchTone = (0, 0, 0, 0)
+            scratchDirection = 0; scratchPeak = 0; scratchCounter = 0
             scratchGrab = (historyWrite - 1) & historyMask
         }
         scratchActive = control.active
         guard control.active else { return }
+        scratchTape = control.tape
         let wanted = control.offsetSeconds * sampleRate
         let back = -Double(max(0, historyCount - 4))
         let ahead = Double(max(0, (scratchFuture?.count ?? 0) - 3))
+        scratchLimits = (back, max(ahead, 0))
         scratchTarget = min(max(back, wanted.isFinite ? wanted : 0), ahead)
     }
 
@@ -622,13 +651,65 @@ final class AnalogDSP {
             }
             if scratchActive || scratchGain > 0 {
                 scratchGain = scratchActive ? min(1, scratchGain + scratchFadeStep) : max(0, scratchGain - scratchFadeStep)
-                if scratchActive { scratchPosition += (scratchTarget - scratchPosition) * scratchFollow }
+                if scratchActive {
+                    let w = scratchOmega
+                    scratchVelocity += w * w * (scratchTarget - scratchPosition) - 2 * w * scratchVelocity
+                    scratchPosition = min(scratchLimits.1 + 1, max(scratchLimits.0, scratchPosition + scratchVelocity))
+                } else {
+                    scratchVelocity *= 0.999
+                }
                 // 4-point Hermite, reading forwards from the grab.
                 let base = Int(scratchPosition.rounded(.down))
                 let frac = Float(scratchPosition - Double(base))
                 let (am, bm) = scratchSample(base - 1), (a0, b0) = scratchSample(base)
                 let (a1, b1) = scratchSample(base + 1), (a2, b2) = scratchSample(base + 2)
-                let hl = Self.hermite(am, a0, a1, a2, frac), hr = Self.hermite(bm, b0, b1, b2, frac)
+                var hl = Self.hermite(am, a0, a1, a2, frac), hr = Self.hermite(bm, b0, b1, b2, frac)
+
+                let speed = min(4, abs(scratchVelocity))
+                scratchCounter -= 1
+                if scratchCounter <= 0 {
+                    scratchCounter = 32
+                    // Slow, the sound sinks and darkens (a tape head even more than a stylus);
+                    // fast, the cut-off falls so the sped-up music doesn't alias.
+                    let cutoff = scratchTape
+                        ? (speed < 1 ? 120 + 11_880 * pow(speed, 1.5) : 12_000 / speed)
+                        : (speed < 1 ? 300 + 15_700 * speed : 16_000 / speed)
+                    scratchToneCoefficient = Float(1 - exp(-2 * Double.pi * min(cutoff, 0.45 * fs) / fs))
+                }
+                // Output follows the speed: a still record is silent, each change of direction
+                // cuts through zero, a fast flick is louder than normal play.
+                let levelTarget = Float(min(1.4, scratchTape ? pow(speed, 1.2) : speed))
+                scratchLevel += (levelTarget - scratchLevel) * scratchLevelStep
+                let c = scratchToneCoefficient
+                scratchTone.0 += (hl - scratchTone.0) * c; scratchTone.1 += (scratchTone.0 - scratchTone.1) * c
+                scratchTone.2 += (hr - scratchTone.2) * c; scratchTone.3 += (scratchTone.2 - scratchTone.3) * c
+                hl = scratchTone.1 * scratchLevel; hr = scratchTone.3 * scratchLevel
+                let moving = Float(min(1.5, speed))
+                if scratchTape {
+                    // Tape rubbing past the head: hiss that comes and goes with the speed.
+                    let rub = scratchRub.process(noise.gaussian()) * 0.006 * moving
+                    hl += rub; hr += rub
+                    // Driven into the tape's saturation.
+                    hl = tanhf(1.4 * hl) / 1.4; hr = tanhf(1.4 * hr) / 1.4
+                } else {
+                    // The needle dragging in the groove: grit and crackle that grow with speed,
+                    // and a tick each time the hand reverses a fast stroke.
+                    let grit = scratchGrit.process(noise.gaussian()) * 0.02 * moving
+                    if noise.unit() < Float(speed * 90 / fs) {
+                        scratchCrackle = max(scratchCrackle, (0.01 + 0.05 * noise.unit()) * moving)
+                    }
+                    let direction = scratchVelocity > 0.02 ? 1.0 : scratchVelocity < -0.02 ? -1.0 : scratchDirection
+                    if direction != scratchDirection {
+                        if scratchPeak > 0.6 { scratchCrackle = max(scratchCrackle, Float(0.03 * min(2, scratchPeak))) }
+                        scratchDirection = direction; scratchPeak = 0
+                    }
+                    scratchPeak = max(scratchPeak, speed)
+                    let crackle = scratchCrackle * noise.bipolar()
+                    scratchCrackle *= scratchCrackleDecay
+                    hl += grit + crackle; hr += grit * 0.9 + crackle * 0.8
+                    // The mixer's channel pushed a little hard, as DJs do.
+                    hl = tanhf(1.8 * hl) / 1.8; hr = tanhf(1.8 * hr) / 1.8
+                }
                 // A held record sits on one sample; block the DC so letting go never thumps.
                 let yl = hl - scratchDC.0 + 0.9995 * scratchDC.2, yr = hr - scratchDC.1 + 0.9995 * scratchDC.3
                 scratchDC = (hl, hr, yl, yr)
