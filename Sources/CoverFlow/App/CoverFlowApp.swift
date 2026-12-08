@@ -254,6 +254,11 @@ struct AppCommands: Commands {
                 Button("Large") { albumView.apply(.large) }.keyboardShortcut("2", modifiers: [.command, .option])
                 Button("Immersive") { albumView.apply(.immersive) }.keyboardShortcut("3", modifiers: [.command, .option])
             }
+            Menu("Album View Theme") {
+                AlbumViewThemePicker(theme: $albumView.theme)
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+            }
             Divider()
         }
 
