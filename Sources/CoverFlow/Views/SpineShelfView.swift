@@ -23,13 +23,16 @@ struct SpineShelfView: View {
             AnalogLookReader { look in
                 let medias = albums.map { look.media(for: $0) }
                 let available = max(120, geometry.size.width - SpineMetrics.margin * 2)
-                let rows = SpineMetrics.rows(widths: medias.map { SpineMetrics.size(for: $0, scale: scale).width },
+                let sizes = albums.indices.map {
+                    SpineMetrics.size(for: medias[$0], scale: scale, aspect: SpineMetrics.scanAspect(albums[$0], medias[$0]))
+                }
+                let rows = SpineMetrics.rows(widths: sizes.map(\.width),
                                              available: available)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(rows, id: \.lowerBound) { row in
-                                let height = row.map { SpineMetrics.size(for: medias[$0], scale: scale).height }.max() ?? 0
+                                let height = row.map { sizes[$0].height }.max() ?? 0
                                 HStack(alignment: .bottom, spacing: SpineMetrics.spacing) {
                                     ForEach(row, id: \.self) { i in
                                         SpineView(album: albums[i], media: medias[i], theme: theme, scale: scale,
@@ -151,15 +154,29 @@ enum SpineMetrics {
 
     static func clampScale(_ value: Double) -> Double { value.clamped(scaleRange.lowerBound, scaleRange.upperBound) }
 
-    /// Real proportions, made readable: a CD jewel case spine is about 10 × 125 mm, an LP
-    /// jacket's 3 × 315 mm (widened so the text fits), a cassette case's 17 × 109 mm.
-    static func size(for media: PhysicalMedia, scale: Double = 1) -> CGSize {
+    /// Real proportions: a CD jewel case spine is 10.4 × 125 mm (1 : 12), a cassette case's
+    /// 17 × 109 mm; an LP jacket's 3 × 315 mm is widened so its lettering stays readable.
+    /// A scanned spine keeps its own proportions (`aspect` is its height over width, within
+    /// reason), so the whole scan shows instead of being cropped to fit.
+    static func size(for media: PhysicalMedia, scale: Double = 1, aspect: CGFloat? = nil) -> CGSize {
         let s = CGFloat(clampScale(scale))
+        let base: CGSize
         switch media {
-        case .vinyl: return CGSize(width: (13 * s).rounded(), height: (250 * s).rounded())
-        case .cassette: return CGSize(width: (22 * s).rounded(), height: (132 * s).rounded())
-        default: return CGSize(width: (17 * s).rounded(), height: (190 * s).rounded())
+        case .vinyl: base = CGSize(width: 13, height: 250)
+        case .cassette: base = CGSize(width: 22, height: 141)
+        default: base = CGSize(width: 17, height: 204)
         }
+        var height = base.height
+        if let aspect, aspect.isFinite, aspect > 0 {
+            height = (base.width * aspect).clamped(base.height * 0.6, base.height * 1.5)
+        }
+        return CGSize(width: (base.width * s).rounded(), height: (height * s).rounded())
+    }
+
+    /// Height over width of the album's scanned spine for this media, when it has one
+    /// (an image scanned lying down counts as standing up).
+    static func scanAspect(_ album: Album, _ media: PhysicalMedia) -> CGFloat? {
+        nil
     }
 
     /// Splits spines into shelf rows that fit `available` points, in order.
@@ -198,7 +215,7 @@ struct SpineView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var hover = false
 
-    private var size: CGSize { SpineMetrics.size(for: media, scale: scale) }
+    private var size: CGSize { SpineMetrics.size(for: media, scale: scale, aspect: SpineMetrics.scanAspect(album, media)) }
 
     var body: some View {
         let base = ThemeRGB(hex: album.tintHex) ?? AlbumDetailPalette.fallback(album).background
@@ -215,15 +232,18 @@ struct SpineView: View {
                             .frame(width: size.width - 4, height: size.width - 4)
                             .padding(.top, 2)
                     }
+                    // Laid out along the spine's length, then turned to read top to bottom: long
+                    // names shrink to fit (and only then end in "…"), never run off the end.
                     Text("\(album.artist)  \u{2014}  \(album.title)")
                         .font(.system(size: min(size.width * 0.52, 10.5 * max(1, scale)), weight: .semibold,
                                       design: theme == .realistic ? .serif : .default))
                         .foregroundStyle(ink.color.opacity(0.9))
                         .lineLimit(1)
-                        .fixedSize()
+                        .minimumScaleFactor(0.55)
+                        .truncationMode(.tail)
+                        .frame(width: textLength, height: size.width)
                         .rotationEffect(.degrees(90))
-                        .frame(width: size.width, height: textLength, alignment: .center)
-                        .clipped()
+                        .frame(width: size.width, height: textLength)
                 }
                 if isPlayingAlbum {
                     NowPlayingBars(playing: player.isPlaying, color: accent, height: 9)
@@ -253,8 +273,9 @@ struct SpineView: View {
         .accessibilityAction(named: "Show Tracks") { onSelect() }
     }
 
+    /// The run of the spine left for lettering, below the cover sliver and clear of both ends.
     private var textLength: CGFloat {
-        size.height - (album.hasArtwork && media != .vinyl && size.width >= 10 ? size.width + 6 : 8)
+        max(10, size.height - (album.hasArtwork && media != .vinyl && size.width >= 10 ? size.width + 6 : 0) - 12)
     }
 
     /// What the spine is made of: a jewel case's clear hinge edge, printed board, or a
