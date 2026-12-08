@@ -22,12 +22,12 @@ private struct PlaybackSnapshot: Codable {
 @MainActor
 final class PlayerEngine: ObservableObject {
     @Published private(set) var queue: [UUID] = []
-    @Published private(set) var currentIndex: Int?
-    @Published private(set) var isPlaying = false
+    @Published private(set) var currentIndex: Int? { didSet { refreshAnalogFX() } }
+    @Published private(set) var isPlaying = false { didSet { refreshAnalogFX() } }
     @Published private(set) var isBuffering = false
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
-    @Published private(set) var isMuted = false
+    @Published private(set) var isMuted = false { didSet { refreshAnalogFX() } }
     @Published private(set) var shuffle = false
     @Published private(set) var repeatMode: RepeatMode = .off
     @Published var errorMessage: String?
@@ -39,7 +39,7 @@ final class PlayerEngine: ObservableObject {
         stemMix = mix; player.setStemMix(mix)
     }
     @Published var volume: Float = 0.8 {
-        didSet { player.volume = volume; scheduleSave() }
+        didSet { player.volume = volume; refreshAnalogFX(); scheduleSave() }
     }
 
     private let player = GaplessAudioPlayer()
@@ -52,6 +52,9 @@ final class PlayerEngine: ObservableObject {
     private var lastPositionSave = Date.distantPast
     private var failureSkip: DispatchWorkItem?
     private var playbackRequested = false
+    private var analogSettings = AnalogSettings.load()
+    private var appliedAnalogFX: AnalogFXParameters?
+    private var analogSettingsObserver: NSObjectProtocol?
 
     init(library: LibraryStore, scrobbler: LastFmScrobbler) {
         self.library = library
@@ -105,6 +108,28 @@ final class PlayerEngine: ObservableObject {
             MainActor.assumeIsolated { self?.purge(ids) }
         }
         configureRemoteCommands()
+        analogSettingsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let settings = AnalogSettings.load()
+                guard settings != self.analogSettings else { return }
+                self.analogSettings = settings
+                self.refreshAnalogFX()
+            }
+        }
+        refreshAnalogFX()
+    }
+
+    /// The media the playing album is shown as (never `.auto`).
+    var currentMedia: PhysicalMedia { analogSettings.media(for: currentAlbum) }
+
+    /// Points the analog emulation at the playing album's media, play state and volume.
+    func refreshAnalogFX() {
+        let parameters = AnalogFXParameters.make(settings: analogSettings, media: currentMedia,
+                                                 playing: isPlaying, volume: isMuted ? 0 : volume)
+        guard parameters != appliedAnalogFX else { return }
+        appliedAnalogFX = parameters
+        player.setAnalogFX(parameters)
     }
 
     // MARK: Derived state

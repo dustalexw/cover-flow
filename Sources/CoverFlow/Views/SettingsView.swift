@@ -107,6 +107,8 @@ struct SettingsView: View {
                 .disabled(library.importProgress != nil || library.albums.allSatisfy { $0.isDemo })
             }
 
+            AnalogEmulationSettings()
+
             LastFmSettings()
 
             Section("Your Library & Saved Data") {

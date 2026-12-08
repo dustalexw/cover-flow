@@ -143,18 +143,21 @@ struct CoverFlowView: View {
             let scrubberHeight: CGFloat = albums.count > 6 ? 20 : 0
             let size = coverSize(for: geo.size, captionHeight: captionHeight, scrubberHeight: scrubberHeight)
             let unit = size * 0.3
-            VStack(spacing: 0) {
-                artworkStage(size: size, unit: unit)
+            AnalogLookReader { look in
+                VStack(spacing: 0) {
+                    artworkStage(size: size, unit: unit, look: look)
 
-                AlbumCaption(album: current, compact: compactCaption, onPlay: playCurrent, onTracks: openCurrent,
-                             isFlipped: current != nil && current?.id == flippedAlbumID, onFlip: toggleFlip, turnStyle: turnStyle)
-                    .frame(height: captionHeight)
-                    .padding(.top, CoverFlowLayout.captionSpacing)
+                    AlbumCaption(album: current, compact: compactCaption, onPlay: playCurrent, onTracks: openCurrent,
+                                 isFlipped: current != nil && current?.id == flippedAlbumID, onFlip: toggleFlip, turnStyle: turnStyle,
+                                 media: current.map { look.media(for: $0) } ?? .cd)
+                        .frame(height: captionHeight)
+                        .padding(.top, CoverFlowLayout.captionSpacing)
 
-                if albums.count > 6 {
-                    CollectionScrubber(flow: flow, count: albums.count)
-                        .frame(maxWidth: min(560, geo.size.width - 80))
-                        .frame(height: scrubberHeight)
+                    if albums.count > 6 {
+                        CollectionScrubber(flow: flow, count: albums.count)
+                            .frame(maxWidth: min(560, geo.size.width - 80))
+                            .frame(height: scrubberHeight)
+                    }
                 }
             }
             .padding(.vertical, CoverFlowLayout.verticalPadding)
@@ -208,10 +211,10 @@ struct CoverFlowView: View {
         return "\(current.title) by \(current.artist), album \(flow.index + 1) of \(albums.count)"
     }
 
-    private func artworkStage(size: CGFloat, unit: CGFloat) -> some View {
+    private func artworkStage(size: CGFloat, unit: CGFloat, look: AnalogLook) -> some View {
         CoverFlowStage(position: flow.position, albums: albums, coverSize: size,
                        playingAlbumID: player.currentAlbumID, isPlaying: player.isPlaying,
-                       reduceMotion: reduceMotion, flippedAlbumID: flippedAlbumID, turnStyle: turnStyle) { index in
+                       reduceMotion: reduceMotion, flippedAlbumID: flippedAlbumID, turnStyle: turnStyle, look: look) { index in
             handleTap(index)
         }
         .frame(maxWidth: .infinity)
@@ -325,6 +328,8 @@ struct CoverFlowStage: View, Animatable {
     let reduceMotion: Bool
     var flippedAlbumID: UUID? = nil
     var turnStyle: CoverTurnStyle = .flipWithDiscs
+    /// Vinyl and cassette look, and which media each album is shown as.
+    var look = AnalogLook()
     let onTap: (Int) -> Void
 
     var animatableData: Double {
@@ -344,7 +349,8 @@ struct CoverFlowStage: View, Animatable {
                     CoverItem(album: albums[i], size: coverSize,
                               isPlayingAlbum: albums[i].id == playingAlbumID, isPlaying: isPlaying,
                               emphasis: max(0, 1 - abs(d)), shade: min(abs(d), 1),
-                              flipped: albums[i].id == flippedAlbumID, reduceMotion: reduceMotion, turnStyle: turnStyle)
+                              flipped: albums[i].id == flippedAlbumID, reduceMotion: reduceMotion, turnStyle: turnStyle,
+                              look: look, media: look.media(for: albums[i]))
                         .modifier(CoverTransform(d: d, size: coverSize, reduceMotion: reduceMotion))
                         .zIndex(-abs(d))
                         .onTapGesture { onTap(i) }
@@ -401,10 +407,25 @@ struct CoverItem: View {
     var reduceMotion = false
     /// How turning the cover over looks (Settings › Back Covers & Disc Art).
     var turnStyle: CoverTurnStyle = .flipWithDiscs
+    var look = AnalogLook()
+    /// CD, vinyl or cassette (never `.auto`).
+    var media: PhysicalMedia = .cd
     @Environment(\.colorScheme) private var scheme
 
+    /// Vinyl and cassettes come out on their own while their album plays in the centre;
+    /// turning (F) toggles that, so it also puts a playing record back.
+    private var mediaOut: Bool { flipped != (isPlayingAlbum && isPlaying && emphasis > 0.98) }
+
     @ViewBuilder private var sleeve: some View {
-        if turnStyle == .jewelCase {
+        if media == .vinyl {
+            VinylJacket(album: album, size: size, finish: look.finish)
+        } else if media == .cassette {
+            if look.cased {
+                CassetteCase(album: album, size: size)
+            } else {
+                CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: false, side: "A", onShelf: true)
+            }
+        } else if turnStyle == .jewelCase {
             JewelCaseView(openness: flipped ? 1 : 0, album: album, size: size, reduceMotion: reduceMotion)
         } else {
             FlippableCover(angle: flipped ? 180 : 0, reduceMotion: reduceMotion) {
@@ -419,15 +440,29 @@ struct CoverItem: View {
     var body: some View {
         VStack(spacing: CoverFlowLayout.reflectionSpacing) {
             ZStack {
-                if turnStyle == .flipWithDiscs && !album.discImages.isEmpty {
-                    DiscStack(album: album, size: size, out: flipped, reduceMotion: reduceMotion)
-                } else if turnStyle == .flipWithSpinningDisc {
-                    DiscStack(album: album, size: size, out: flipped, reduceMotion: reduceMotion, spin: true)
+                if media == .vinyl {
+                    VinylPackage(album: album, size: size, look: look, out: mediaOut,
+                                 spinning: isPlayingAlbum && isPlaying, reduceMotion: reduceMotion)
+                        .colorMultiply(Color(white: 1 - (scheme == .dark ? 0.4 : 0.22) * shade))
+                        .background(Color.black.opacity(0.001))
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)
+                } else if media == .cassette {
+                    CassettePackage(album: album, size: size, look: look, out: mediaOut,
+                                    isPlayingAlbum: isPlayingAlbum, reduceMotion: reduceMotion)
+                        .colorMultiply(Color(white: 1 - (scheme == .dark ? 0.4 : 0.22) * shade))
+                        .background(Color.black.opacity(0.001))
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)
+                } else {
+                    if turnStyle == .flipWithDiscs && !album.discImages.isEmpty {
+                        DiscStack(album: album, size: size, out: flipped, reduceMotion: reduceMotion)
+                    } else if turnStyle == .flipWithSpinningDisc {
+                        DiscStack(album: album, size: size, out: flipped, reduceMotion: reduceMotion, spin: true)
+                    }
+                    sleeve
+                        .overlay(Color.black.opacity((scheme == .dark ? 0.4 : 0.22) * shade).allowsHitTesting(false))
+                        .background(Color.black.opacity(0.001))
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.25), radius: 18 * emphasis + 6, y: 10 * emphasis + 4)
                 }
-                sleeve
-                    .overlay(Color.black.opacity((scheme == .dark ? 0.4 : 0.22) * shade).allowsHitTesting(false))
-                    .background(Color.black.opacity(0.001))
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.25), radius: 18 * emphasis + 6, y: 10 * emphasis + 4)
             }
             .frame(width: size, height: size)
             // Subtle reflection on the "shelf" (of whichever side is showing).
@@ -452,6 +487,7 @@ struct AlbumCaption: View {
     var isFlipped = false
     var onFlip: (() -> Void)? = nil
     var turnStyle: CoverTurnStyle = .flipWithDiscs
+    var media: PhysicalMedia = .cd
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var state: AppState
@@ -459,6 +495,12 @@ struct AlbumCaption: View {
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyleSetting: CoverTurnStyle = .flipWithDiscs
 
     private func flipHelp(_ album: Album) -> String {
+        if media == .vinyl {
+            return "Slide the record out of its sleeve, or back in (F or Option-click). It comes out on its own while the album plays. Right-click to choose this album’s media."
+        }
+        if media == .cassette {
+            return "Take the cassette out of its case, or put it back (F or Option-click). It comes out on its own while the album plays. Right-click to choose this album’s media."
+        }
         switch turnStyle {
         case .jewelCase:
             return isFlipped ? "Close the case (F)" : "Open the jewel case to see the disc (F or Option-click). Right-click for other styles."
@@ -520,7 +562,11 @@ struct AlbumCaption: View {
                         .help("Show the track list (Return)")
                         if let onFlip {
                             Button(action: onFlip) {
-                                if turnStyle == .jewelCase {
+                                if media == .vinyl {
+                                    Label("Record", systemImage: PhysicalMedia.vinyl.symbol)
+                                } else if media == .cassette {
+                                    Label("Cassette", systemImage: PhysicalMedia.cassette.symbol)
+                                } else if turnStyle == .jewelCase {
                                     Label(isFlipped ? "Close" : "Open", systemImage: "opticaldisc")
                                 } else {
                                     Label(isFlipped ? "Front" : "Flip", systemImage: "rectangle.2.swap")
@@ -529,6 +575,8 @@ struct AlbumCaption: View {
                             .buttonStyle(PillButtonStyle())
                             .help(flipHelp(album))
                             .contextMenu {
+                                AlbumMediaPicker(albumID: album.id)
+                                Divider()
                                 Picker("When Turning a Cover Over", selection: $turnStyleSetting) {
                                     ForEach(CoverTurnStyle.allCases) { Text($0.label).tag($0) }
                                 }

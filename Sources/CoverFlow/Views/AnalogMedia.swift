@@ -1,0 +1,947 @@
+import SwiftUI
+import AppKit
+
+// MARK: - Visual settings
+
+/// The look of vinyl and cassettes in Cover Flow (Settings › Analog Emulation),
+/// plus which media each album is shown as.
+struct AnalogLook: Equatable {
+    var media: PhysicalMedia = .cd
+    var albumMedia: [String: String] = [:]
+    var speed: VinylSpeed = .rpm33
+    var vinylColor: VinylColor = .black
+    var finish: SleeveFinish = .matte
+    var innerSleeve = true
+    var shell: CassetteShell = .smoked
+    var cased = true
+
+    func media(for album: Album) -> PhysicalMedia {
+        var settings = AnalogSettings()
+        settings.media = media
+        settings.albumMedia = albumMedia
+        return settings.media(for: album)
+    }
+}
+
+/// Reads every look preference with @AppStorage, so Cover Flow redraws when one changes.
+struct AnalogLookReader<Content: View>: View {
+    @AppStorage(AnalogSettings.Key.media) private var media: PhysicalMedia = .cd
+    @AppStorage(AnalogSettings.Key.albumMedia) private var albumMedia = "{}"
+    @AppStorage(AnalogSettings.Key.speed) private var speed: VinylSpeed = .rpm33
+    @AppStorage(AnalogSettings.Key.vinylColor) private var vinylColor: VinylColor = .black
+    @AppStorage(AnalogSettings.Key.sleeveFinish) private var finish: SleeveFinish = .matte
+    @AppStorage(AnalogSettings.Key.innerSleeve) private var innerSleeve = true
+    @AppStorage(AnalogSettings.Key.shell) private var shell: CassetteShell = .smoked
+    @AppStorage(AnalogSettings.Key.cased) private var cased = true
+    private let content: (AnalogLook) -> Content
+
+    init(@ViewBuilder content: @escaping (AnalogLook) -> Content) { self.content = content }
+
+    var body: some View {
+        content(AnalogLook(media: media, albumMedia: AnalogSettings.decodeAlbumMedia(albumMedia), speed: speed,
+                           vinylColor: vinylColor, finish: finish, innerSleeve: innerSleeve, shell: shell, cased: cased))
+    }
+}
+
+extension PhysicalMedia {
+    /// Toolbar and menu symbol.
+    var symbol: String {
+        switch self {
+        case .cd: return "opticaldisc"
+        case .vinyl: return "circle.circle.fill"
+        case .cassette: return "recordingtape"
+        case .auto: return "wand.and.stars"
+        }
+    }
+}
+
+// MARK: - Toolbar selector
+
+/// CD | Vinyl | Cassette | Auto, beside the visualizer button.
+struct MediaSelector: View {
+    @AppStorage(AnalogSettings.Key.media) private var media: PhysicalMedia = .cd
+
+    var body: some View {
+        Picker("Media", selection: $media) {
+            ForEach(PhysicalMedia.allCases) { option in
+                Image(systemName: option.symbol)
+                    .accessibilityLabel(option.label)
+                    .help(option.label)
+                    .tag(option)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help("Show albums as Compact Disc, Vinyl LP, Cassette, or Auto (from each album’s genre tag or release decade)")
+        .accessibilityLabel("Physical media")
+        .accessibilityValue(media.label)
+    }
+}
+
+/// "Show This Album As" — follows the toolbar, or a fixed media for this album.
+struct AlbumMediaPicker: View {
+    let albumID: UUID
+    @AppStorage(AnalogSettings.Key.albumMedia) private var albumMedia = "{}"
+
+    init(albumID: UUID) { self.albumID = albumID }
+
+    var body: some View {
+        let current = AnalogSettings.decodeAlbumMedia(albumMedia)[albumID.uuidString].flatMap(PhysicalMedia.init)
+        Picker("Show This Album As", selection: Binding<PhysicalMedia?>(
+            get: { current },
+            set: { AnalogSettings.setOverride($0, for: albumID) })) {
+            Text("Same as Toolbar").tag(PhysicalMedia?.none)
+            Divider()
+            ForEach(PhysicalMedia.allCases) { Label($0.label, systemImage: $0.symbol).tag(PhysicalMedia?.some($0)) }
+        }
+    }
+}
+
+// MARK: - Playback timing
+
+/// Where the album's playback is, extrapolated between the engine's position updates
+/// so reels and platters turn smoothly.
+struct PlaybackAnchor: Equatable {
+    var position: Double = 0
+    var date = Date()
+    var running = false
+    func position(at now: Date) -> Double { running ? position + max(0, now.timeIntervalSince(date)) : position }
+}
+
+/// A rotation that keeps its angle when it stops and resumes from there.
+struct TurntableClock: Equatable {
+    var baseDegrees: Double = 0
+    var since: Date?
+    var degreesPerSecond: Double
+
+    func degrees(at now: Date) -> Double {
+        guard let since else { return baseDegrees }
+        return (baseDegrees + now.timeIntervalSince(since) * degreesPerSecond).truncatingRemainder(dividingBy: 360)
+    }
+    mutating func set(running: Bool, at now: Date = Date()) {
+        if running, since == nil { since = now }
+        else if !running, since != nil { baseDegrees = degrees(at: now); since = nil }
+    }
+    mutating func setSpeed(_ speed: Double, at now: Date = Date()) {
+        guard speed != degreesPerSecond else { return }
+        if since != nil { baseDegrees = degrees(at: now); since = now }
+        degreesPerSecond = speed
+    }
+}
+
+// MARK: - Vinyl
+
+/// A 12" LP: the cardboard jacket, an inner sleeve, and the record, which rests
+/// mostly inside the jacket and slides out to the right when inspected or playing.
+struct VinylPackage: View {
+    let album: Album
+    let size: CGFloat
+    let look: AnalogLook
+    let out: Bool
+    let spinning: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        let diameter = size * 0.97
+        ZStack {
+            VinylRecord(album: album, diameter: diameter, look: look, spinning: spinning && out && !reduceMotion)
+                .frame(width: diameter, height: diameter)
+                // Resting: 85 % inside the jacket; out: drawn clear like the CD.
+                .offset(x: out ? size * 0.56 : size * 0.15)
+                .animation(reduceMotion ? .easeOut(duration: 0.2)
+                           : .spring(response: 0.7, dampingFraction: 0.84).delay(out ? 0.05 : 0), value: out)
+                .accessibilityHidden(true)
+            if look.innerSleeve {
+                InnerSleeve(size: size)
+                    .offset(x: size * 0.045)
+                    .accessibilityHidden(true)
+            }
+            VinylJacket(album: album, size: size, finish: look.finish)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// The cardboard jacket: the cover printed on thin board, with worn edges, a spine
+/// and a matte or glossy finish.
+struct VinylJacket: View {
+    let album: Album
+    let size: CGFloat
+    let finish: SleeveFinish
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            ArtworkView(album: album, pointSize: size, cornerRadius: 1.5)
+            // Finish: a glossy laminate catches a broad diagonal highlight; matte board is flatter and a touch lighter.
+            if finish == .gloss {
+                LinearGradient(stops: [.init(color: .white.opacity(0.26), location: 0),
+                                       .init(color: .white.opacity(0.06), location: 0.35),
+                                       .init(color: .clear, location: 0.5),
+                                       .init(color: .white.opacity(0.08), location: 0.95)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .blendMode(.screen)
+            } else {
+                Color.white.opacity(0.035).blendMode(.screen)
+                LinearGradient(colors: [.white.opacity(0.07), .clear], startPoint: .top, endPoint: .center).blendMode(.screen)
+            }
+            // The spine: the fold along the left edge, with the title along it.
+            ZStack {
+                LinearGradient(colors: [.black.opacity(0.35), .white.opacity(0.08), .black.opacity(0.12)], startPoint: .leading, endPoint: .trailing)
+                if size > 160 {
+                    Text("\(album.artist.uppercased())  ·  \(album.title)")
+                        .font(.system(size: max(4, size * 0.011), weight: .semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .fixedSize()
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: size * 0.016)
+                        .blendMode(.overlay)
+                }
+            }
+            .frame(width: size * 0.016)
+            // Edge wear: whitened, slightly frayed board along the edges and corners.
+            RoundedRectangle(cornerRadius: 1.5)
+                .strokeBorder(Color.white.opacity(0.22), lineWidth: max(0.6, size * 0.004))
+                .blur(radius: max(0.3, size * 0.002))
+            CornerWear(size: size)
+            // The open edge on the right, where the record comes out.
+            HStack { Spacer(); Rectangle().fill(Color.black.opacity(0.35)).frame(width: max(0.6, size * 0.004)) }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
+        .accessibilityElement()
+        .accessibilityLabel("Record sleeve of \(album.title)")
+        .accessibilityAddTraits(.isImage)
+    }
+}
+
+/// Lighter scuffs at the four corners of an often-handled sleeve.
+private struct CornerWear: View {
+    let size: CGFloat
+    var body: some View {
+        let r = size * 0.05
+        ZStack {
+            ForEach(0..<4, id: \.self) { corner in
+                RadialGradient(colors: [.white.opacity(0.22), .clear], center: .center, startRadius: 0, endRadius: r)
+                    .frame(width: r * 2, height: r * 2)
+                    .position(x: corner % 2 == 0 ? 0 : size, y: corner < 2 ? 0 : size)
+            }
+        }
+        .frame(width: size, height: size)
+        .blendMode(.screen)
+        .allowsHitTesting(false)
+    }
+}
+
+/// The paper inner sleeve, peeking out of the jacket's open edge, with its thumb cut-out.
+private struct InnerSleeve: View {
+    let size: CGFloat
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(LinearGradient(colors: [Color(white: 0.95), Color(white: 0.86)], startPoint: .top, endPoint: .bottom))
+            Circle()
+                .fill(Color.black.opacity(0.55))
+                .frame(width: size * 0.16, height: size * 0.16)
+                .offset(x: size * 0.08)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 1.5))
+        .frame(width: size * 0.985, height: size * 0.975)
+        .shadow(color: .black.opacity(0.25), radius: 2, x: 1)
+    }
+}
+
+/// The record: polycarbonate black (or coloured, translucent vinyl from the album's tint),
+/// a grooved surface with a quiet gap between tracks, a fixed anisotropic highlight
+/// that stays put as the disc turns, and the centre label with its spindle hole.
+struct VinylRecord: View {
+    let album: Album
+    let diameter: CGFloat
+    let look: AnalogLook
+    let spinning: Bool
+    @EnvironmentObject private var library: LibraryStore
+    @State private var clock = TurntableClock(degreesPerSecond: VinylSpeed.rpm33.rpm * 6)
+
+    var body: some View {
+        let tracks = library.tracks(of: album)
+        TimelineView(.animation(minimumInterval: nil, paused: !spinning)) { context in
+            let degrees = clock.degrees(at: context.date)
+            let radians = degrees * .pi / 180
+            // A slightly warped pressing: a 0.5–1 mm rise and fall, twice a turn.
+            let warp = diameter * 0.0025 * sin(2 * radians)
+            ZStack {
+                VinylSurface(album: album, diameter: diameter, look: look, tracks: tracks)
+                    .rotationEffect(.degrees(degrees))
+                VinylHighlight(diameter: diameter)
+            }
+            .rotation3DEffect(.degrees(spinning ? 0.9 * sin(radians) : 0), axis: (x: 1, y: 0, z: 0), perspective: 0.3)
+            .offset(y: spinning ? warp : 0)
+        }
+        .frame(width: diameter, height: diameter)
+        .shadow(color: .black.opacity(0.45), radius: diameter * 0.02, y: diameter * 0.01)
+        .onAppear {
+            clock.setSpeed(look.speed.rpm * 6)
+            clock.set(running: spinning)
+        }
+        .onChange(of: spinning) { clock.set(running: spinning) }
+        .onChange(of: look.speed) { clock.setSpeed(look.speed.rpm * 6) }
+    }
+}
+
+/// Everything that turns with the record.
+private struct VinylSurface: View {
+    let album: Album
+    let diameter: CGFloat
+    let look: AnalogLook
+    let tracks: [Track]
+
+    private var base: Color {
+        switch look.vinylColor {
+        case .black: return Color(white: 0.045)
+        case .album:
+            let tint = NSColor(hex: album.tintHex ?? "") ?? NSColor(red: 0.55, green: 0.1, blue: 0.12, alpha: 1)
+            return Color(nsColor: tint.blended(withFraction: 0.15, of: .black) ?? tint).opacity(0.86)
+        }
+    }
+
+    /// Track boundaries as fractions of the playing time, for the gaps in the grooves.
+    private var boundaries: [Double] {
+        let durations = tracks.map { max(0, $0.duration) }
+        let total = durations.reduce(0, +)
+        guard total > 0, durations.count > 1 else { return [] }
+        var running = 0.0
+        return durations.dropLast().map { running += $0; return running / total }
+    }
+
+    var body: some View {
+        let label = diameter * 0.33
+        ZStack {
+            Circle().fill(base)
+            Canvas { context, canvas in
+                let center = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
+                let outer = canvas.width / 2
+                let runIn = outer * 0.975, runOut = outer * 0.39
+                let pitch = max(0.9, outer * 0.0065)
+                // Micro-grooves between the run-in and the run-out.
+                var r = runIn
+                var odd = false
+                while r > runOut {
+                    let ring = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+                    context.stroke(ring, with: .color(.white.opacity(odd ? 0.045 : 0.018)), lineWidth: pitch * 0.5)
+                    context.stroke(ring, with: .color(.black.opacity(0.35)), lineWidth: pitch * 0.18)
+                    r -= pitch
+                    odd.toggle()
+                }
+                // Smooth bands between tracks reflect a little more.
+                for fraction in boundaries {
+                    let rr = runIn - (runIn - runOut) * fraction
+                    let band = Path(ellipseIn: CGRect(x: center.x - rr, y: center.y - rr, width: rr * 2, height: rr * 2))
+                    context.stroke(band, with: .color(.white.opacity(0.10)), lineWidth: max(1, outer * 0.006))
+                }
+                // The glossy lip at the edge and the smooth run-out area.
+                let lip = Path(ellipseIn: CGRect(x: center.x - outer * 0.99, y: center.y - outer * 0.99, width: outer * 1.98, height: outer * 1.98))
+                context.stroke(lip, with: .color(.white.opacity(0.12)), lineWidth: max(0.8, outer * 0.012))
+                let lead = Path(ellipseIn: CGRect(x: center.x - runOut, y: center.y - runOut, width: runOut * 2, height: runOut * 2))
+                context.stroke(lead, with: .color(.white.opacity(0.08)), lineWidth: max(0.6, outer * 0.004))
+            }
+            VinylLabel(album: album, diameter: label, tracks: tracks, speed: look.speed)
+            // The spindle hole, 7.24 mm on a 302 mm record.
+            Circle().fill(Color.black).frame(width: diameter * 0.024, height: diameter * 0.024)
+            Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5).frame(width: diameter * 0.026, height: diameter * 0.026)
+        }
+        .frame(width: diameter, height: diameter)
+        .clipShape(Circle())
+        .drawingGroup()
+    }
+}
+
+/// The paper label: the cover cropped round, with the track list printed in a ring.
+private struct VinylLabel: View {
+    let album: Album
+    let diameter: CGFloat
+    let tracks: [Track]
+    let speed: VinylSpeed
+
+    private var ringText: String {
+        let list = tracks.prefix(14).enumerated().map { "\($0.offset + 1). \($0.element.title)" }.joined(separator: "  ·  ")
+        let head = "SIDE A  ·  \(speed == .rpm33 ? "33⅓" : "45") RPM  ·  "
+        return head + (list.isEmpty ? album.title : list) + "  ·  "
+    }
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color(white: 0.9))
+            ArtworkView(album: album, pointSize: diameter, cornerRadius: 0)
+                .frame(width: diameter, height: diameter)
+                .clipShape(Circle())
+            // Darken the outer ring so the printed track list reads.
+            Circle()
+                .strokeBorder(Color.black.opacity(0.45), lineWidth: diameter * 0.13)
+            if diameter > 70 {
+                RingText(text: ringText, radius: diameter * 0.435, fontSize: max(3, diameter * 0.045))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6)
+        }
+        .frame(width: diameter, height: diameter)
+        .clipShape(Circle())
+    }
+}
+
+/// Text set around a circle (clockwise from the top), trimmed to one turn.
+private struct RingText: View {
+    let text: String
+    let radius: CGFloat
+    let fontSize: CGFloat
+
+    var body: some View {
+        let advance = fontSize * 0.62
+        let capacity = max(1, Int((2 * .pi * radius) / advance))
+        let characters = Array(text.prefix(capacity))
+        let step = 360.0 / Double(capacity)
+        ZStack {
+            ForEach(characters.indices, id: \.self) { i in
+                Text(String(characters[i]))
+                    .font(.system(size: fontSize, weight: .medium, design: .rounded))
+                    .offset(y: -radius)
+                    .rotationEffect(.degrees(Double(i) * step))
+            }
+        }
+        .frame(width: radius * 2, height: radius * 2)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The light from above caught by the grooves: two bright wedges either side of the
+/// centre, sitting still while the record turns under them.
+private struct VinylHighlight: View {
+    let diameter: CGFloat
+    var body: some View {
+        ZStack {
+            AngularGradient(stops: [
+                .init(color: .clear, location: 0.00), .init(color: .white.opacity(0.20), location: 0.07),
+                .init(color: .clear, location: 0.16), .init(color: .clear, location: 0.50),
+                .init(color: .white.opacity(0.16), location: 0.57), .init(color: .clear, location: 0.66),
+                .init(color: .clear, location: 1.00)], center: .center, angle: .degrees(-70))
+            AngularGradient(stops: [
+                .init(color: .clear, location: 0.20), .init(color: .white.opacity(0.06), location: 0.30),
+                .init(color: .clear, location: 0.40), .init(color: .clear, location: 0.70),
+                .init(color: .white.opacity(0.05), location: 0.80), .init(color: .clear, location: 0.90)],
+                            center: .center, angle: .degrees(-70))
+        }
+        .blendMode(.screen)
+        // Only the grooved area shines; the label stays matte paper.
+        .mask(Circle().strokeBorder(Color.black, lineWidth: diameter * 0.32).frame(width: diameter * 0.98, height: diameter * 0.98))
+        .frame(width: diameter, height: diameter)
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Cassette
+
+/// A compact cassette: in its clear case behind the folded J-card, or bare. Inspecting
+/// (or playing) slides the cassette out of the case to the right.
+struct CassettePackage: View {
+    let album: Album
+    let size: CGFloat
+    let look: AnalogLook
+    let out: Bool
+    let isPlayingAlbum: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        Group {
+            if look.cased {
+                ZStack {
+                    CassetteBody(album: album, width: size * 0.9, shell: look.shell, isPlayingAlbum: isPlayingAlbum, side: "A")
+                        .rotationEffect(.degrees(out ? 0 : -90))
+                        .offset(x: out ? size * 0.52 : 0)
+                        .opacity(out ? 1 : 0)
+                        .animation(reduceMotion ? .easeOut(duration: 0.2)
+                                   : .spring(response: 0.65, dampingFraction: 0.84).delay(out ? 0.05 : 0), value: out)
+                        .accessibilityHidden(true)
+                    CassetteCase(album: album, size: size)
+                }
+            } else {
+                // Bare: the cassette rests on the shelf; turning it over shows side B.
+                FlippableCover(angle: out ? 180 : 0, reduceMotion: reduceMotion) {
+                    CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: isPlayingAlbum, side: "A", onShelf: true)
+                } back: {
+                    CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: false, side: "B", onShelf: true)
+                }
+                .frame(width: size, height: size, alignment: .bottom)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// The clear polystyrene case, standing up, with the J-card's front flap behind it.
+struct CassetteCase: View {
+    let album: Album
+    let size: CGFloat
+
+    var body: some View {
+        let width = size * 0.63
+        let tint = Color(nsColor: NSColor(hex: album.tintHex ?? "") ?? NSColor(white: 0.18, alpha: 1))
+        ZStack {
+            // The J-card: the cover on top, title and artist on the strip below.
+            VStack(spacing: 0) {
+                ArtworkView(album: album, pointSize: width, cornerRadius: 0)
+                    .frame(width: width * 0.94, height: width * 0.94)
+                    .clipped()
+                    .padding(.top, width * 0.03)
+                VStack(spacing: size * 0.008) {
+                    Text(album.artist.uppercased())
+                        .font(.system(size: max(5, size * 0.03), weight: .heavy))
+                        .tracking(size * 0.002)
+                    Text(album.title)
+                        .font(.system(size: max(5, size * 0.03), weight: .medium, design: .serif))
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.horizontal, width * 0.05)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(width: width * 0.96, height: size * 0.95)
+            .background(LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+            // The J-card's spine fold along the left edge.
+            HStack(spacing: 0) {
+                ZStack {
+                    LinearGradient(colors: [.black.opacity(0.45), tint.opacity(0.9), .black.opacity(0.25)], startPoint: .leading, endPoint: .trailing)
+                    if size > 160 {
+                        Text("\(album.artist.uppercased())  ·  \(album.title)")
+                            .font(.system(size: max(4, width * 0.03), weight: .bold))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundStyle(.white.opacity(0.75))
+                            .rotationEffect(.degrees(-90))
+                    }
+                }
+                .frame(width: width * 0.06)
+                .clipped()
+                Spacer(minLength: 0)
+            }
+            .frame(width: width * 0.96, height: size * 0.95)
+            // The clear shell: edge, sheen and the hinge knuckles at the bottom.
+            RoundedRectangle(cornerRadius: size * 0.012)
+                .fill(LinearGradient(stops: [.init(color: .white.opacity(0.22), location: 0),
+                                             .init(color: .white.opacity(0.04), location: 0.4),
+                                             .init(color: .clear, location: 0.55),
+                                             .init(color: .white.opacity(0.07), location: 1)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .blendMode(.screen)
+            RoundedRectangle(cornerRadius: size * 0.012)
+                .strokeBorder(Color.white.opacity(0.3), lineWidth: max(0.8, size * 0.005))
+            VStack {
+                Spacer()
+                HStack(spacing: width * 0.5) {
+                    Capsule().fill(Color.white.opacity(0.22)).frame(width: width * 0.14, height: size * 0.012)
+                    Capsule().fill(Color.white.opacity(0.22)).frame(width: width * 0.14, height: size * 0.012)
+                }
+                .padding(.bottom, size * 0.008)
+            }
+        }
+        .frame(width: width, height: size * 0.98)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.012, style: .continuous))
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityLabel("Cassette case of \(album.title)")
+        .accessibilityAddTraits(.isImage)
+    }
+}
+
+/// Tape-pack geometry for a C-cassette side: hubs 11 mm in radius, a full pack 24 mm,
+/// tape running at 4.76 cm/s. Reels turn at tape speed ÷ pack radius, so the
+/// emptying feed reel speeds up while the filling take-up reel slows down.
+struct TapeReels: Equatable {
+    static let hubRadius = 11.0, fullRadius = 24.0, tapeSpeed = 47.6   // mm, mm, mm/s
+
+    /// Feed (left) and take-up (right) pack radii in mm, `progress` 0…1 through the side.
+    static func radii(progress: Double) -> (feed: Double, takeUp: Double) {
+        let p = min(1, max(0, progress.isFinite ? progress : 0))
+        let span = fullRadius * fullRadius - hubRadius * hubRadius
+        return ((hubRadius * hubRadius + span * (1 - p)).squareRoot(), (hubRadius * hubRadius + span * p).squareRoot())
+    }
+
+    /// How far each reel has turned (degrees) after `seconds` of a side lasting `total`
+    /// seconds: the integral of tape speed over pack radius.
+    static func angles(seconds: Double, total: Double) -> (feed: Double, takeUp: Double) {
+        guard total > 0, seconds.isFinite else { return (0, 0) }
+        let length = tapeSpeed * total
+        let x = min(length, max(0, tapeSpeed * seconds))
+        let c = (fullRadius * fullRadius - hubRadius * hubRadius) / length
+        let h2 = hubRadius * hubRadius
+        let takeUp = 2 / c * ((h2 + c * x).squareRoot() - hubRadius)
+        let feed = 2 / c * ((h2 + c * length).squareRoot() - (h2 + c * (length - x)).squareRoot())
+        return (feed * 180 / .pi, takeUp * 180 / .pi)
+    }
+}
+
+/// The cassette shell itself, laid flat (landscape). Proportions follow the real
+/// 100 × 63.8 mm shell; one unit below is a millimetre.
+struct CassetteBody: View {
+    let album: Album
+    let width: CGFloat
+    let shell: CassetteShell
+    let isPlayingAlbum: Bool
+    let side: String
+    /// Sit at the bottom of a square (bare, on the Cover Flow shelf) instead of centred.
+    var onShelf = false
+
+    var body: some View {
+        let mm = width / 100
+        let height = 63.8 * mm
+        ZStack {
+            CassetteShellFace(album: album, mm: mm, shell: shell, side: side)
+            Group {
+                if isPlayingAlbum {
+                    LiveCassetteReels(album: album, mm: mm, shell: shell)
+                } else {
+                    CassetteReels(mm: mm, shell: shell, progress: 0, feedAngle: 0, takeUpAngle: 0)
+                }
+            }
+            CassetteLabel(album: album, mm: mm, shell: shell, side: side)
+            CassetteScrews(mm: mm)
+        }
+        .frame(width: width, height: height)
+        .shadow(color: .black.opacity(0.4), radius: mm * 1.5, y: mm * 0.8)
+        .frame(width: width, height: onShelf ? width : height, alignment: .bottom)
+    }
+}
+
+private extension CassetteShell {
+    var plastic: Color {
+        switch self {
+        case .smoked: return Color(white: 0.16).opacity(0.88)
+        case .white: return Color(white: 0.93)
+        case .black: return Color(white: 0.07)
+        }
+    }
+    var seam: Color { self == .white ? .black.opacity(0.18) : .white.opacity(0.14) }
+}
+
+/// Window cut-out in the label, in millimetres.
+private let cassetteWindow = CGRect(x: 18, y: 16, width: 64, height: 21)
+
+private struct CassetteShellFace: View {
+    let album: Album
+    let mm: CGFloat
+    let shell: CassetteShell
+    let side: String
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 3 * mm).fill(shell.plastic)
+            // Moulded texture and the sonic weld seam around the edge.
+            RoundedRectangle(cornerRadius: 3 * mm)
+                .fill(LinearGradient(colors: [.white.opacity(0.10), .clear, .black.opacity(0.12)], startPoint: .top, endPoint: .bottom))
+            RoundedRectangle(cornerRadius: 2.4 * mm)
+                .strokeBorder(shell.seam, lineWidth: max(0.5, 0.35 * mm))
+                .padding(1.6 * mm)
+            // The head opening: a trapezoid along the bottom with the capstan holes and the tape.
+            HeadArea(mm: mm, shell: shell)
+        }
+        .frame(width: 100 * mm, height: 63.8 * mm)
+    }
+}
+
+private struct HeadArea: View {
+    let mm: CGFloat
+    let shell: CassetteShell
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Path { p in
+                p.move(to: CGPoint(x: 21 * mm, y: 63.8 * mm))
+                p.addLine(to: CGPoint(x: 26 * mm, y: 52 * mm))
+                p.addLine(to: CGPoint(x: 74 * mm, y: 52 * mm))
+                p.addLine(to: CGPoint(x: 79 * mm, y: 63.8 * mm))
+                p.closeSubpath()
+            }
+            .fill(shell == .white ? Color(white: 0.85) : Color.black.opacity(0.35))
+            // The tape crossing the head opening.
+            Rectangle().fill(Color(red: 0.24, green: 0.15, blue: 0.09))
+                .frame(width: 56 * mm, height: 0.9 * mm)
+                .offset(x: 22 * mm, y: 61.6 * mm)
+            ForEach([31.0, 69.0], id: \.self) { x in
+                Circle().fill(Color.black.opacity(0.75))
+                    .frame(width: 3 * mm, height: 3 * mm)
+                    .offset(x: CGFloat(x - 1.5) * mm, y: 56 * mm)
+            }
+            ForEach([40.0, 50.0, 60.0], id: \.self) { x in
+                RoundedRectangle(cornerRadius: 0.5 * mm).fill(Color.black.opacity(0.7))
+                    .frame(width: 4.5 * mm, height: 3 * mm)
+                    .offset(x: CGFloat(x - 2.25) * mm, y: 58.5 * mm)
+            }
+        }
+        .frame(width: 100 * mm, height: 63.8 * mm, alignment: .topLeading)
+    }
+}
+
+/// The paper label stuck over the shell, with the window cut out of it.
+private struct CassetteLabel: View {
+    let album: Album
+    let mm: CGFloat
+    let shell: CassetteShell
+    let side: String
+
+    var body: some View {
+        let label = CGRect(x: 6 * mm, y: 4.5 * mm, width: 88 * mm, height: 44 * mm)
+        let window = CGRect(x: cassetteWindow.minX * mm, y: cassetteWindow.minY * mm,
+                            width: cassetteWindow.width * mm, height: cassetteWindow.height * mm)
+        let tint = Color(nsColor: NSColor(hex: album.tintHex ?? "") ?? NSColor(red: 0.8, green: 0.35, blue: 0.2, alpha: 1))
+        ZStack(alignment: .topLeading) {
+            Path { p in
+                p.addRoundedRect(in: label, cornerSize: CGSize(width: 1.5 * mm, height: 1.5 * mm))
+                p.addRoundedRect(in: window, cornerSize: CGSize(width: 3 * mm, height: 3 * mm))
+            }
+            .fill(Color(red: 0.97, green: 0.95, blue: 0.9), style: FillStyle(eoFill: true))
+            // A coloured stripe below the window, as on many stock labels.
+            Rectangle().fill(tint)
+                .frame(width: label.width, height: 5 * mm)
+                .offset(x: label.minX, y: window.maxY + 2 * mm)
+            // Side letter and the writing lines on top.
+            Text(side)
+                .font(.system(size: 7 * mm, weight: .black, design: .rounded))
+                .foregroundStyle(tint)
+                .offset(x: label.minX + 2.5 * mm, y: label.minY + 1.2 * mm)
+            VStack(alignment: .leading, spacing: 0.6 * mm) {
+                Text(album.title)
+                    .font(.system(size: max(3, 3.6 * mm), weight: .semibold, design: .serif))
+                Text(album.artist)
+                    .font(.system(size: max(3, 2.8 * mm), weight: .regular))
+                    .opacity(0.7)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .foregroundStyle(Color(white: 0.12))
+            .frame(width: 68 * mm, alignment: .leading)
+            .offset(x: label.minX + 12 * mm, y: label.minY + 1.8 * mm)
+            // Window frame.
+            RoundedRectangle(cornerRadius: 3 * mm)
+                .strokeBorder(Color.black.opacity(0.3), lineWidth: max(0.5, 0.4 * mm))
+                .frame(width: window.width, height: window.height)
+                .offset(x: window.minX, y: window.minY)
+        }
+        .frame(width: 100 * mm, height: 63.8 * mm, alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Five brass screws: four corners and one at the bottom centre.
+private struct CassetteScrews: View {
+    let mm: CGFloat
+    var body: some View {
+        let points = [CGPoint(x: 4, y: 4), CGPoint(x: 96, y: 4), CGPoint(x: 4, y: 59.8), CGPoint(x: 96, y: 59.8), CGPoint(x: 50, y: 49.5)]
+        ZStack(alignment: .topLeading) {
+            ForEach(points.indices, id: \.self) { i in
+                ZStack {
+                    Circle().fill(RadialGradient(colors: [Color(red: 0.95, green: 0.82, blue: 0.5), Color(red: 0.6, green: 0.45, blue: 0.2)],
+                                                 center: .topLeading, startRadius: 0, endRadius: 2.2 * mm))
+                    Rectangle().fill(Color.black.opacity(0.5)).frame(width: 1.8 * mm, height: 0.35 * mm)
+                    Rectangle().fill(Color.black.opacity(0.5)).frame(width: 0.35 * mm, height: 1.8 * mm)
+                }
+                .frame(width: 2.4 * mm, height: 2.4 * mm)
+                .offset(x: (points[i].x - 1.2) * mm, y: (points[i].y - 1.2) * mm)
+            }
+        }
+        .frame(width: 100 * mm, height: 63.8 * mm, alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The reels for the playing album, driven by the playback position through the whole album.
+private struct LiveCassetteReels: View {
+    let album: Album
+    let mm: CGFloat
+    let shell: CassetteShell
+    @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var library: LibraryStore
+    @State private var anchor = PlaybackAnchor()
+
+    /// Seconds into the album before the current track, and the album's length.
+    private var albumTiming: (before: Double, total: Double) {
+        let tracks = library.tracks(of: album)
+        let total = tracks.reduce(0) { $0 + max(0, $1.duration) }
+        guard let current = player.currentTrackID, let index = tracks.firstIndex(where: { $0.id == current }) else {
+            return (0, max(total, player.duration))
+        }
+        let before = tracks[..<index].reduce(0) { $0 + max(0, $1.duration) }
+        return (before, max(total, before + player.duration))
+    }
+
+    var body: some View {
+        let timing = albumTiming
+        TimelineView(.animation(minimumInterval: nil, paused: !anchor.running)) { context in
+            let seconds = timing.before + anchor.position(at: context.date)
+            let angles = TapeReels.angles(seconds: seconds, total: timing.total)
+            CassetteReels(mm: mm, shell: shell, progress: timing.total > 0 ? seconds / timing.total : 0,
+                          feedAngle: angles.feed, takeUpAngle: angles.takeUp)
+        }
+        .onAppear { reanchor() }
+        .onChange(of: player.currentTime) { reanchor() }
+        .onChange(of: player.isPlaying) { reanchor() }
+        .onChange(of: player.isBuffering) { reanchor() }
+    }
+
+    private func reanchor() {
+        anchor = PlaybackAnchor(position: player.currentTime, date: Date(), running: player.isPlaying && !player.isBuffering)
+    }
+}
+
+/// Two spoked hubs and the wound tape packs seen through the window.
+private struct CassetteReels: View {
+    let mm: CGFloat
+    let shell: CassetteShell
+    let progress: Double
+    let feedAngle: Double
+    let takeUpAngle: Double
+
+    var body: some View {
+        let radii = TapeReels.radii(progress: progress)
+        let window = CGRect(x: cassetteWindow.minX * mm, y: cassetteWindow.minY * mm,
+                            width: cassetteWindow.width * mm, height: cassetteWindow.height * mm)
+        let hubY = 26.5 * mm
+        ZStack(alignment: .topLeading) {
+            // Inside the window: smoked backing, then the two packs and hubs.
+            Rectangle().fill(Color.black.opacity(shell == .white ? 0.25 : 0.5))
+            reel(radius: radii.feed, angle: feedAngle).position(x: (50 - 21.25) * mm, y: hubY)
+            reel(radius: radii.takeUp, angle: takeUpAngle).position(x: (50 + 21.25) * mm, y: hubY)
+            // The window's clear plastic.
+            LinearGradient(colors: [.white.opacity(0.16), .clear, .white.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .blendMode(.screen)
+        }
+        .frame(width: 100 * mm, height: 63.8 * mm, alignment: .topLeading)
+        .mask(RoundedRectangle(cornerRadius: 3 * mm).frame(width: window.width, height: window.height)
+            .position(x: window.midX, y: window.midY))
+        .accessibilityHidden(true)
+    }
+
+    private func reel(radius: Double, angle: Double) -> some View {
+        let pack = CGFloat(radius) * 2 * mm
+        let hub = CGFloat(TapeReels.hubRadius) * 2 * mm
+        return ZStack {
+            // The tape pack, with faint winding rings.
+            Circle().fill(RadialGradient(colors: [Color(red: 0.30, green: 0.19, blue: 0.11), Color(red: 0.20, green: 0.12, blue: 0.07)],
+                                         center: .center, startRadius: hub / 2, endRadius: pack / 2))
+                .frame(width: pack, height: pack)
+            Circle().strokeBorder(Color.white.opacity(0.06), lineWidth: max(0.4, 0.25 * mm))
+                .frame(width: pack * 0.8 + hub * 0.2, height: pack * 0.8 + hub * 0.2)
+            // The hub: white plastic with six drive teeth inside, turning with the pack.
+            ZStack {
+                Circle().fill(Color(white: 0.92)).frame(width: hub, height: hub)
+                Circle().fill(Color(white: 0.2)).frame(width: hub * 0.62, height: hub * 0.62)
+                ForEach(0..<6, id: \.self) { i in
+                    Rectangle().fill(Color(white: 0.92))
+                        .frame(width: hub * 0.09, height: hub * 0.16)
+                        .offset(y: -hub * 0.24)
+                        .rotationEffect(.degrees(Double(i) * 60))
+                }
+                Rectangle().fill(Color(white: 0.75)).frame(width: hub * 0.08, height: hub * 0.2).offset(y: -hub * 0.4)
+            }
+            .rotationEffect(.degrees(angle))
+        }
+    }
+}
+
+// MARK: - Settings
+
+/// Settings › Analog Emulation.
+struct AnalogEmulationSettings: View {
+    @AppStorage(AnalogSettings.Key.media) private var media: PhysicalMedia = .cd
+    @AppStorage(AnalogSettings.Key.enabled) private var enabled = true
+    @AppStorage(AnalogSettings.Key.surfaceNoise) private var surfaceNoise = AnalogSettings.Default.surfaceNoise
+    @AppStorage(AnalogSettings.Key.dust) private var dust = AnalogSettings.Default.dust
+    @AppStorage(AnalogSettings.Key.speed) private var speed: VinylSpeed = .rpm33
+    @AppStorage(AnalogSettings.Key.vinylColor) private var vinylColor: VinylColor = .black
+    @AppStorage(AnalogSettings.Key.sleeveFinish) private var finish: SleeveFinish = .matte
+    @AppStorage(AnalogSettings.Key.innerSleeve) private var innerSleeve = true
+    @AppStorage(AnalogSettings.Key.hiss) private var hiss = AnalogSettings.Default.hiss
+    @AppStorage(AnalogSettings.Key.tapeType) private var tapeType: TapeType = .typeI
+    @AppStorage(AnalogSettings.Key.wowFlutter) private var wowFlutter = AnalogSettings.Default.wowFlutter
+    @AppStorage(AnalogSettings.Key.shell) private var shell: CassetteShell = .smoked
+    @AppStorage(AnalogSettings.Key.cased) private var cased = true
+    @AppStorage(AnalogSettings.Key.autoMute) private var autoMute = true
+    @AppStorage(AnalogSettings.Key.fadeSeconds) private var fadeSeconds = AnalogSettings.Default.fadeSeconds
+
+    var body: some View {
+        Section("Analog Emulation") {
+            Picker("Show albums as", selection: $media) {
+                ForEach(PhysicalMedia.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
+            }
+            Text("Auto picks from an album’s genre tag (“Vinyl”, “LP”, “Cassette”, “Tape”, “CD”), otherwise its decade: before 1980 vinyl, the 1980s cassette, later CD. Right-click an album’s Record or Cassette button to choose its media yourself.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Toggle("Enable Physical Audio FX", isOn: $enabled)
+        }
+
+        Section("Vinyl") {
+            percentSlider("Surface Noise / Rumble", value: $surfaceNoise, reset: AnalogSettings.Default.surfaceNoise)
+                .disabled(!enabled)
+            percentSlider("Dust & Scratches (Clicks/Pops)", value: $dust, reset: AnalogSettings.Default.dust)
+                .disabled(!enabled)
+            Picker("Vinyl Rotation Speed", selection: $speed) {
+                ForEach(VinylSpeed.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Picker("Record", selection: $vinylColor) {
+                ForEach(VinylColor.allCases) { Text($0.label).tag($0) }
+            }
+            Picker("Sleeve finish", selection: $finish) {
+                ForEach(SleeveFinish.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Toggle("Show the paper inner sleeve", isOn: $innerSleeve)
+        }
+
+        Section("Cassette") {
+            percentSlider("Tape Hiss Level", value: $hiss, reset: AnalogSettings.Default.hiss)
+                .disabled(!enabled)
+            Picker("Tape Type Profile", selection: $tapeType) {
+                ForEach(TapeType.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.radioGroup)
+            .disabled(!enabled)
+            percentSlider("Wow & Flutter (Wear & Age)", value: $wowFlutter, reset: AnalogSettings.Default.wowFlutter)
+                .disabled(!enabled)
+            Picker("Shell", selection: $shell) {
+                ForEach(CassetteShell.allCases) { Text($0.label).tag($0) }
+            }
+            Toggle("Keep cassettes in their cases", isOn: $cased)
+            Text("Type I tapes hiss the most, brightest around 6–12 kHz; chrome and metal are quieter. Every cassette is gently saturated and rolled off above 15 kHz.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Section("Playback Link") {
+            Toggle("Mute surface noise and hiss when paused or stopped", isOn: $autoMute)
+                .disabled(!enabled)
+            LabeledContent("Needle lift / tape stop fade") {
+                HStack {
+                    Slider(value: $fadeSeconds, in: 0.1...2.0, step: 0.1)
+                        .frame(width: 180)
+                    Text(String(format: "%.1f s", fadeSeconds))
+                        .monospacedDigit()
+                        .frame(width: 40, alignment: .trailing)
+                }
+            }
+            .disabled(!enabled || !autoMute)
+        }
+    }
+
+    private func percentSlider(_ title: String, value: Binding<Double>, reset: Double) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: value, in: 0...1)
+                    .frame(width: 180)
+                Text("\(Int((value.wrappedValue * 100).rounded())) %")
+                    .monospacedDigit()
+                    .frame(width: 40, alignment: .trailing)
+            }
+            .contextMenu { Button("Reset to \(Int(reset * 100)) %") { value.wrappedValue = reset } }
+        }
+        .accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
+    }
+}

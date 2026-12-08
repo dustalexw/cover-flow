@@ -1,0 +1,670 @@
+import AVFoundation
+import AudioToolbox
+import Foundation
+import os
+
+// MARK: - Media and settings
+
+/// The physical format an album is shown (and heard) as.
+enum PhysicalMedia: String, CaseIterable, Identifiable, Codable, Sendable {
+    case cd, vinyl, cassette
+    /// Pick from the album's genre tag ("Vinyl", "LP", "Cassette", "Tape", "CD"), or else its release decade.
+    case auto
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .cd: return "Compact Disc"
+        case .vinyl: return "Vinyl LP"
+        case .cassette: return "Cassette"
+        case .auto: return "Auto (from Metadata)"
+        }
+    }
+    var shortLabel: String {
+        switch self {
+        case .cd: return "CD"
+        case .vinyl: return "Vinyl"
+        case .cassette: return "Cassette"
+        case .auto: return "Auto"
+        }
+    }
+
+    /// Auto's choice: a genre tag naming the format wins, then the decade
+    /// (before 1980 vinyl, the 1980s cassette, later or unknown CD).
+    static func automatic(year: Int?, genre: String?) -> PhysicalMedia {
+        if let genre {
+            let words = Set(genre.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+            if !words.isDisjoint(with: ["vinyl", "lp", "lps", "45", "78", "record", "records"]) { return .vinyl }
+            if !words.isDisjoint(with: ["cassette", "cassettes", "tape", "tapes", "mixtape", "k7"]) { return .cassette }
+            if !words.isDisjoint(with: ["cd", "cds"]) { return .cd }
+        }
+        guard let year, year > 1800 else { return .cd }
+        if year < 1980 { return .vinyl }
+        if year < 1990 { return .cassette }
+        return .cd
+    }
+}
+
+enum VinylSpeed: String, CaseIterable, Identifiable, Sendable {
+    case rpm33 = "33", rpm45 = "45"
+    var id: String { rawValue }
+    var label: String { self == .rpm33 ? "33⅓ RPM" : "45 RPM" }
+    var rpm: Double { self == .rpm33 ? 100.0 / 3.0 : 45 }
+    /// Seconds per turn: 1.8 s at 33⅓, 1.33 s at 45.
+    var rotationSeconds: Double { 60 / rpm }
+}
+
+enum TapeType: String, CaseIterable, Identifiable, Sendable {
+    case typeI, typeII, typeIV
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .typeI: return "Type I Normal"
+        case .typeII: return "Type II CrO₂"
+        case .typeIV: return "Type IV Metal"
+        }
+    }
+    /// Hiss level relative to Type I, the boost of its 6–12 kHz band (dB), and how
+    /// hard the tape saturates.
+    var hissLevel: Float { self == .typeI ? 1 : self == .typeII ? 0.55 : 0.42 }
+    var hissPresenceDB: Double { self == .typeI ? 6 : self == .typeII ? 2.5 : 1.5 }
+    var saturation: Float { self == .typeI ? 0.9 : self == .typeII ? 0.7 : 0.5 }
+}
+
+enum CassetteShell: String, CaseIterable, Identifiable, Sendable {
+    case smoked, white, black
+    var id: String { rawValue }
+    var label: String { self == .smoked ? "Smoked Clear" : self == .white ? "White" : "Black" }
+}
+
+enum VinylColor: String, CaseIterable, Identifiable, Sendable {
+    case black, album
+    var id: String { rawValue }
+    var label: String { self == .black ? "Black" : "Coloured (from the Album)" }
+}
+
+enum SleeveFinish: String, CaseIterable, Identifiable, Sendable {
+    case matte, gloss
+    var id: String { rawValue }
+    var label: String { self == .matte ? "Matte" : "Gloss" }
+}
+
+/// Every "Analog Emulation" preference, stored in UserDefaults so the SwiftUI
+/// settings (@AppStorage) and the audio engine share them.
+struct AnalogSettings: Equatable {
+    enum Key {
+        static let media = "analog.media"
+        static let albumMedia = "analog.albumMedia"
+        static let enabled = "analog.fx.enabled"
+        static let surfaceNoise = "analog.vinyl.surfaceNoise"
+        static let dust = "analog.vinyl.dust"
+        static let speed = "analog.vinyl.speed"
+        static let vinylColor = "analog.vinyl.color"
+        static let sleeveFinish = "analog.vinyl.sleeveFinish"
+        static let innerSleeve = "analog.vinyl.innerSleeve"
+        static let hiss = "analog.cassette.hiss"
+        static let tapeType = "analog.cassette.tapeType"
+        static let wowFlutter = "analog.cassette.wowFlutter"
+        static let shell = "analog.cassette.shell"
+        static let cased = "analog.cassette.cased"
+        static let autoMute = "analog.autoMute"
+        static let fadeSeconds = "analog.fadeSeconds"
+    }
+
+    enum Default {
+        static let surfaceNoise = 0.25
+        static let dust = 0.15
+        static let hiss = 0.20
+        static let wowFlutter = 0.10
+        static let fadeSeconds = 0.5
+    }
+
+    var media: PhysicalMedia = .cd
+    var albumMedia: [String: String] = [:]
+    var enabled = true
+    var surfaceNoise = Default.surfaceNoise
+    var dust = Default.dust
+    var speed: VinylSpeed = .rpm33
+    var hiss = Default.hiss
+    var tapeType: TapeType = .typeI
+    var wowFlutter = Default.wowFlutter
+    var autoMute = true
+    var fadeSeconds = Default.fadeSeconds
+
+    static func load(_ defaults: UserDefaults = .standard) -> AnalogSettings {
+        func number(_ key: String, _ fallback: Double) -> Double {
+            guard let value = defaults.object(forKey: key) as? Double, value.isFinite else { return fallback }
+            return value
+        }
+        var s = AnalogSettings()
+        s.media = defaults.string(forKey: Key.media).flatMap(PhysicalMedia.init) ?? .cd
+        s.albumMedia = decodeAlbumMedia(defaults.string(forKey: Key.albumMedia))
+        s.enabled = defaults.object(forKey: Key.enabled) as? Bool ?? true
+        s.surfaceNoise = number(Key.surfaceNoise, Default.surfaceNoise)
+        s.dust = number(Key.dust, Default.dust)
+        s.speed = defaults.string(forKey: Key.speed).flatMap(VinylSpeed.init) ?? .rpm33
+        s.hiss = number(Key.hiss, Default.hiss)
+        s.tapeType = defaults.string(forKey: Key.tapeType).flatMap(TapeType.init) ?? .typeI
+        s.wowFlutter = number(Key.wowFlutter, Default.wowFlutter)
+        s.autoMute = defaults.object(forKey: Key.autoMute) as? Bool ?? true
+        s.fadeSeconds = number(Key.fadeSeconds, Default.fadeSeconds)
+        return s
+    }
+
+    /// The album's own choice (set from its menu), if it has one.
+    func override(for albumID: UUID) -> PhysicalMedia? {
+        albumMedia[albumID.uuidString].flatMap(PhysicalMedia.init)
+    }
+
+    /// The concrete media (never `.auto`) the album is shown as.
+    func media(for album: Album?) -> PhysicalMedia {
+        guard let album else { return media == .auto ? .cd : media }
+        let chosen = override(for: album.id) ?? media
+        return chosen == .auto ? PhysicalMedia.automatic(year: album.year, genre: album.genre) : chosen
+    }
+
+    /// Per-album choices are kept as a JSON object string (album UUID → media), so
+    /// SwiftUI's @AppStorage can observe them.
+    static func decodeAlbumMedia(_ json: String?) -> [String: String] {
+        guard let data = json?.data(using: .utf8),
+              let map = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return map
+    }
+
+    static func encodeAlbumMedia(_ map: [String: String]) -> String {
+        guard let data = try? JSONEncoder().encode(map), let json = String(data: data, encoding: .utf8) else { return "{}" }
+        return json
+    }
+
+    /// Sets (or with nil clears) the album's own media choice.
+    static func setOverride(_ media: PhysicalMedia?, for albumID: UUID, defaults: UserDefaults = .standard) {
+        var map = decodeAlbumMedia(defaults.string(forKey: Key.albumMedia))
+        map[albumID.uuidString] = media?.rawValue
+        defaults.set(encodeAlbumMedia(map), forKey: Key.albumMedia)
+    }
+}
+
+// MARK: - Parameters handed to the audio thread
+
+struct AnalogFXParameters: Equatable, Sendable {
+    /// Vinyl rumble and surface drag, 0…1.
+    var surfaceNoise: Float = 0
+    /// Vinyl clicks, pops and the once-a-turn scratch tick, 0…1.
+    var dust: Float = 0
+    var rotationSeconds: Double = VinylSpeed.rpm33.rotationSeconds
+    /// Cassette hiss, 0…1.
+    var hiss: Float = 0
+    var tapeType: TapeType = .typeI
+    /// Cassette wow and flutter, 0…1.
+    var wowFlutter: Float = 0
+    /// Tape saturation and high-frequency roll-off (1 for cassettes).
+    var tapeColor: Float = 0
+    /// Whether noise should sound: playing, or paused with auto-mute off.
+    var noiseOn = false
+    var fadeSeconds: Double = AnalogSettings.Default.fadeSeconds
+    /// Player volume (0 when muted), so the noise follows the volume control.
+    var outputGain: Float = 1
+
+    static func make(settings: AnalogSettings, media: PhysicalMedia, playing: Bool, volume: Float) -> AnalogFXParameters {
+        var p = AnalogFXParameters()
+        p.rotationSeconds = settings.speed.rotationSeconds
+        p.tapeType = settings.tapeType
+        p.fadeSeconds = max(0.02, min(3, settings.fadeSeconds))
+        p.noiseOn = playing || !settings.autoMute
+        p.outputGain = max(0, min(1, volume))
+        guard settings.enabled else { return p }
+        func unit(_ v: Double) -> Float { Float(max(0, min(1, v))) }
+        switch media {
+        case .vinyl:
+            p.surfaceNoise = unit(settings.surfaceNoise)
+            p.dust = unit(settings.dust)
+        case .cassette:
+            p.hiss = unit(settings.hiss)
+            p.wowFlutter = unit(settings.wowFlutter)
+            p.tapeColor = 1
+        case .cd, .auto:
+            break
+        }
+        return p
+    }
+
+    var isActive: Bool { surfaceNoise > 0 || dust > 0 || hiss > 0 || wowFlutter > 0 || tapeColor > 0 }
+}
+
+// MARK: - DSP
+
+/// A transposed direct form II biquad (RBJ cookbook coefficients).
+struct Biquad {
+    var b0: Float = 1, b1: Float = 0, b2: Float = 0, a1: Float = 0, a2: Float = 0
+    private var z1: Float = 0, z2: Float = 0
+
+    enum Kind { case lowPass, highPass, bandPass, peaking(db: Double) }
+
+    init() {}
+    init(_ kind: Kind, frequency: Double, q: Double, sampleRate: Double) { set(kind, frequency: frequency, q: q, sampleRate: sampleRate) }
+
+    mutating func set(_ kind: Kind, frequency: Double, q: Double, sampleRate: Double) {
+        let w0 = 2 * Double.pi * min(frequency, sampleRate * 0.49) / sampleRate
+        let cw = cos(w0), alpha = sin(w0) / (2 * q)
+        let c: (Double, Double, Double, Double, Double, Double)
+        switch kind {
+        case .lowPass: c = ((1 - cw) / 2, 1 - cw, (1 - cw) / 2, 1 + alpha, -2 * cw, 1 - alpha)
+        case .highPass: c = ((1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + alpha, -2 * cw, 1 - alpha)
+        case .bandPass: c = (alpha, 0, -alpha, 1 + alpha, -2 * cw, 1 - alpha)
+        case .peaking(let db):
+            let a = pow(10, db / 40)
+            c = (1 + alpha * a, -2 * cw, 1 - alpha * a, 1 + alpha / a, -2 * cw, 1 - alpha / a)
+        }
+        b0 = Float(c.0 / c.3); b1 = Float(c.1 / c.3); b2 = Float(c.2 / c.3)
+        a1 = Float(c.4 / c.3); a2 = Float(c.5 / c.3)
+    }
+
+    @inline(__always) mutating func process(_ x: Float) -> Float {
+        let y = b0 * x + z1
+        z1 = b1 * x - a1 * y + z2
+        z2 = b2 * x - a2 * y
+        return y
+    }
+}
+
+/// xorshift64* noise; allocation- and lock-free for the render thread.
+struct NoiseSource {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed == 0 ? 0x9E3779B97F4A7C15 : seed }
+    /// Uniform in [0, 1).
+    @inline(__always) mutating func unit() -> Float {
+        state ^= state >> 12; state ^= state << 25; state ^= state >> 27
+        return Float((state &* 2685821657736338717) >> 40) / Float(1 << 24)
+    }
+    /// Uniform in [-1, 1).
+    @inline(__always) mutating func bipolar() -> Float { unit() * 2 - 1 }
+    /// Roughly Gaussian (sum of three uniforms), unit variance.
+    @inline(__always) mutating func gaussian() -> Float { (bipolar() + bipolar() + bipolar()) }
+}
+
+/// The analog playback chain, run on the render thread: wow and flutter (a modulated
+/// delay), tape saturation and roll-off, then vinyl surface noise, clicks and the
+/// scratch tick, or tape hiss, mixed on top. Every amount glides, so changes never click.
+final class AnalogDSP {
+    private(set) var sampleRate: Double
+    private(set) var parameters = AnalogFXParameters()
+
+    // Smoothed amounts.
+    private var surface: Float = 0, dust: Float = 0, hiss: Float = 0, wow: Float = 0, color: Float = 0, gain: Float = 1
+    /// The noise fade (0 silent … 1 full), ramped over the fade time.
+    private(set) var noiseEnvelope: Float = 0
+    private var smoothing: Float = 0
+
+    // Modulated delay line (wow and flutter).
+    private static let delayLength = 4096
+    private var delay: UnsafeMutablePointer<Float>
+    private var writeIndex = 0
+    private var baseDelay: Float = 0
+    private var wowPhase = 0.0, wowRate = 0.9
+    private var flutterPhases: (Double, Double, Double) = (0, 1.7, 4.1)
+    private var flutterRates: (Double, Double, Double) = (6.3, 8.9, 11.2)
+    private var modulationCounter = 0
+
+    // Tape tone.
+    private var tapeLowPass = (Biquad(), Biquad())
+    private var hissHighPass = (Biquad(), Biquad())
+    private var hissPresence = (Biquad(), Biquad())
+    private var hissTapeType: TapeType?
+
+    // Vinyl noise.
+    private var rumble = Biquad()
+    private var dragHighPass = (Biquad(), Biquad())
+    private var dragLowPass = (Biquad(), Biquad())
+    private var rotationPhase = 0.0
+    private var noise = NoiseSource(seed: 0x5EED_C0FF_EE12_3457)
+
+    private struct Click {
+        var amplitude: Float = 0
+        var decay: Float = 0
+        var left: Float = 1, right: Float = 1
+        var first = true
+    }
+    private var clicks = [Click](repeating: Click(), count: 12)
+    private var nextClick = 0
+    private var scratchSeed: UInt64 = 0xC1C4_0000_1234_ABCD
+    private var scratchNoise = NoiseSource(seed: 1)
+    private var scratch = Click()
+    /// Needle-drop thump: a decaying low sine.
+    private var thumpAmplitude: Float = 0, thumpDecay: Float = 0, thumpPhase: Float = 0
+
+    // Level calibration: each noise at 100 % (before the player volume).
+    static let rumbleGain: Float = 0.22       // ≈ −40 dBFS RMS, 20–40 Hz
+    static let dragGain: Float = 0.022        // ≈ −40 dBFS RMS surface friction
+    static let hissGain: Float = 0.0077       // ≈ −40 dBFS RMS for Type I
+    static let clicksPerSecondAtFull: Float = 5   // 300 a minute
+
+    init(sampleRate: Double = 48_000) {
+        self.sampleRate = sampleRate
+        delay = .allocate(capacity: Self.delayLength * 2)
+        delay.initialize(repeating: 0, count: Self.delayLength * 2)
+        configure(sampleRate: sampleRate)
+    }
+
+    deinit { delay.deallocate() }
+
+    /// Call off the render thread (from allocateRenderResources).
+    func configure(sampleRate: Double) {
+        self.sampleRate = sampleRate
+        smoothing = Float(1 - exp(-1 / (0.05 * sampleRate)))
+        baseDelay = Float(0.004 * sampleRate)
+        delay.update(repeating: 0, count: Self.delayLength * 2)
+        writeIndex = 0
+        tapeLowPass = (Biquad(.lowPass, frequency: 15_000, q: 0.6, sampleRate: sampleRate),
+                       Biquad(.lowPass, frequency: 15_000, q: 0.6, sampleRate: sampleRate))
+        hissHighPass = (Biquad(.highPass, frequency: 1_800, q: 0.6, sampleRate: sampleRate),
+                        Biquad(.highPass, frequency: 1_800, q: 0.6, sampleRate: sampleRate))
+        hissTapeType = nil
+        updateHissContour(parameters.tapeType)
+        rumble = Biquad(.bandPass, frequency: 30, q: 0.9, sampleRate: sampleRate)
+        dragHighPass = (Biquad(.highPass, frequency: 350, q: 0.7, sampleRate: sampleRate),
+                        Biquad(.highPass, frequency: 350, q: 0.7, sampleRate: sampleRate))
+        dragLowPass = (Biquad(.lowPass, frequency: 5_000, q: 0.7, sampleRate: sampleRate),
+                       Biquad(.lowPass, frequency: 5_000, q: 0.7, sampleRate: sampleRate))
+    }
+
+    private func updateHissContour(_ type: TapeType) {
+        guard type != hissTapeType else { return }
+        hissTapeType = type
+        let peak = Biquad(.peaking(db: type.hissPresenceDB), frequency: 8_500, q: 0.8, sampleRate: sampleRate)
+        hissPresence.0.b0 = peak.b0; hissPresence.0.b1 = peak.b1; hissPresence.0.b2 = peak.b2
+        hissPresence.0.a1 = peak.a1; hissPresence.0.a2 = peak.a2
+        hissPresence.1.b0 = peak.b0; hissPresence.1.b1 = peak.b1; hissPresence.1.b2 = peak.b2
+        hissPresence.1.a1 = peak.a1; hissPresence.1.a2 = peak.a2
+    }
+
+    /// Takes new settings. Real-time safe (no allocation).
+    func apply(_ next: AnalogFXParameters) {
+        let wasOn = parameters.noiseOn
+        parameters = next
+        updateHissContour(next.tapeType)
+        // Needle drop when a record starts playing.
+        if next.noiseOn && !wasOn && (next.surfaceNoise > 0 || next.dust > 0) {
+            thumpAmplitude = 0.04 + 0.08 * max(next.surfaceNoise, next.dust)
+            thumpDecay = Float(exp(-1 / (0.03 * sampleRate)))
+            thumpPhase = 0
+            trigger(amplitude: 0.05 + 0.1 * next.dust, decayMs: 2.5, pan: 0)
+        }
+    }
+
+    /// Wow and flutter as pitch deviations at full wear: wow 0.05–0.15 %, flutter 0.02–0.08 %.
+    static func wowDepth(_ amount: Float) -> Double {
+        amount <= 0 ? 0 : (0.0005 + 0.001 * Double(amount)) * min(1, Double(amount) * 10)
+    }
+    static func flutterDepth(_ amount: Float) -> Double {
+        amount <= 0 ? 0 : (0.0002 + 0.0006 * Double(amount)) * min(1, Double(amount) * 10)
+    }
+
+    private func trigger(amplitude: Float, decayMs: Float, pan: Float) {
+        var click = Click()
+        click.amplitude = amplitude
+        click.decay = Float(exp(-1 / (Double(decayMs) * 0.001 * sampleRate)))
+        click.left = min(1, 1 - pan * 0.7)
+        click.right = min(1, 1 + pan * 0.7)
+        clicks[nextClick] = click
+        nextClick = (nextClick + 1) % clicks.count
+    }
+
+    @inline(__always) private func render(_ click: inout Click, noise: inout NoiseSource) -> Float {
+        guard click.amplitude > 0.00001 else { return 0 }
+        // A Dirac-like spike, then exponentially decaying crackle.
+        let s = click.first ? click.amplitude : click.amplitude * noise.bipolar()
+        click.first = false
+        click.amplitude *= click.decay
+        return s
+    }
+
+    /// Processes non-interleaved stereo in place.
+    func process(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {
+        let p = parameters
+        let k = smoothing
+        let fadeStep = Float(1 / (max(0.02, p.noiseOn ? min(p.fadeSeconds, 0.25) : p.fadeSeconds) * sampleRate))
+        let envelopeTarget: Float = p.noiseOn ? 1 : 0
+        let clickChance = Self.clicksPerSecondAtFull * p.dust / Float(sampleRate)
+        let rotationStep = 1 / (p.rotationSeconds * sampleRate)
+        let mask = Self.delayLength - 1
+        let delayL = delay, delayR = delay + Self.delayLength
+        let saturation = p.tapeType.saturation
+        let fs = sampleRate
+
+        for i in 0..<frames {
+            // Glide every amount.
+            surface += (p.surfaceNoise - surface) * k
+            dust += (p.dust - dust) * k
+            hiss += (p.hiss - hiss) * k
+            wow += (p.wowFlutter - wow) * k
+            color += (p.tapeColor - color) * k
+            gain += (p.outputGain - gain) * k
+            if noiseEnvelope < envelopeTarget { noiseEnvelope = min(envelopeTarget, noiseEnvelope + fadeStep) }
+            else if noiseEnvelope > envelopeTarget { noiseEnvelope = max(envelopeTarget, noiseEnvelope - fadeStep) }
+
+            // Wow and flutter: pitch deviation d(t) = A·sin(φ) needs a delay of (A/ω)·cos(φ).
+            delayL[writeIndex] = left[i]
+            delayR[writeIndex] = right[i]
+            var offset = Double(baseDelay)
+            if wow > 0.0001 {
+                let wowDepth = Self.wowDepth(wow), flutterDepth = Self.flutterDepth(wow)
+                let w = 2 * Double.pi
+                offset += fs * wowDepth / (w * wowRate) * cos(wowPhase)
+                offset += fs * flutterDepth * (0.5 / (w * flutterRates.0) * cos(flutterPhases.0)
+                                               + 0.3 / (w * flutterRates.1) * cos(flutterPhases.1)
+                                               + 0.2 / (w * flutterRates.2) * cos(flutterPhases.2))
+            }
+            wowPhase += 2 * Double.pi * wowRate / fs
+            flutterPhases.0 += 2 * Double.pi * flutterRates.0 / fs
+            flutterPhases.1 += 2 * Double.pi * flutterRates.1 / fs
+            flutterPhases.2 += 2 * Double.pi * flutterRates.2 / fs
+            modulationCounter += 1
+            if modulationCounter >= 512 {
+                // Let the rates wander: slow wow 0.5–1.5 Hz, stochastic flutter 5–12 Hz.
+                modulationCounter = 0
+                wowRate = min(1.5, max(0.5, wowRate + Double(noise.bipolar()) * 0.01))
+                flutterRates.0 = min(12, max(5, flutterRates.0 + Double(noise.bipolar()) * 0.15))
+                flutterRates.1 = min(12, max(5, flutterRates.1 + Double(noise.bipolar()) * 0.15))
+                flutterRates.2 = min(12, max(5, flutterRates.2 + Double(noise.bipolar()) * 0.15))
+                if wowPhase > 2 * Double.pi { wowPhase -= 2 * Double.pi }
+                if flutterPhases.0 > 2 * Double.pi { flutterPhases.0 -= 2 * Double.pi }
+                if flutterPhases.1 > 2 * Double.pi { flutterPhases.1 -= 2 * Double.pi }
+                if flutterPhases.2 > 2 * Double.pi { flutterPhases.2 -= 2 * Double.pi }
+            }
+            var l = Self.hermite(delayL, writeIndex, offset, mask)
+            var r = Self.hermite(delayR, writeIndex, offset, mask)
+            writeIndex = (writeIndex + 1) & mask
+
+            // Tape: soft saturation of the peaks, then a gentle roll-off above 15 kHz.
+            if color > 0.0001 {
+                let sl = tanhf(saturation * l) / saturation, sr = tanhf(saturation * r) / saturation
+                l += (sl - l) * color; r += (sr - r) * color
+            }
+            let fl = tapeLowPass.0.process(l), fr = tapeLowPass.1.process(r)
+            l += (fl - l) * color; r += (fr - r) * color
+
+            // Noise beds.
+            guard noiseEnvelope > 0 else { left[i] = l; right[i] = r; continue }
+            var nl: Float = 0, nr: Float = 0
+            if surface > 0.0001 || dust > 0.0001 {
+                rotationPhase += rotationStep
+                if rotationPhase >= 1 {
+                    rotationPhase -= 1
+                    // The same scratch, once every turn.
+                    if dust > 0.0001 {
+                        scratch = Click()
+                        scratch.amplitude = 0.06 * dust.squareRoot()
+                        scratch.decay = Float(exp(-1 / (0.0012 * fs)))
+                        scratch.left = 1; scratch.right = 0.7
+                        scratchNoise = NoiseSource(seed: scratchSeed)
+                    }
+                }
+            }
+            if surface > 0.0001 {
+                let a = surface * surface.squareRoot()
+                // Rumble is mostly mono; drag swells a little with the record's eccentricity.
+                let rum = rumble.process(noise.gaussian()) * Self.rumbleGain * a
+                let swell = 1 + 0.25 * Float(sin(2 * Double.pi * rotationPhase))
+                let dl = dragLowPass.0.process(dragHighPass.0.process(noise.gaussian()))
+                let dr = dragLowPass.1.process(dragHighPass.1.process(noise.gaussian()))
+                nl += rum + dl * Self.dragGain * a * swell
+                nr += rum + dr * Self.dragGain * a * swell
+            }
+            if dust > 0.0001 {
+                if noise.unit() < clickChance {
+                    // Mostly faint ticks, occasionally a loud pop.
+                    let u = noise.unit()
+                    let amplitude = (0.006 + 0.45 * u * u * u * u) * (0.35 + 0.65 * dust)
+                    trigger(amplitude: amplitude, decayMs: 0.5 + 2.5 * noise.unit(), pan: noise.bipolar())
+                }
+                for c in clicks.indices where clicks[c].amplitude > 0.00001 {
+                    let s = render(&clicks[c], noise: &noise)
+                    nl += s * clicks[c].left; nr += s * clicks[c].right
+                }
+                if scratch.amplitude > 0.00001 {
+                    let s = render(&scratch, noise: &scratchNoise)
+                    nl += s * scratch.left; nr += s * scratch.right
+                }
+            }
+            if thumpAmplitude > 0.00001 {
+                thumpPhase += Float(2 * Double.pi * 48 / fs)
+                let t = thumpAmplitude * sinf(thumpPhase)
+                thumpAmplitude *= thumpDecay
+                nl += t; nr += t
+            }
+            if hiss > 0.0001 {
+                let a = hiss * hiss.squareRoot() * Self.hissGain * p.tapeType.hissLevel
+                nl += hissPresence.0.process(hissHighPass.0.process(noise.gaussian())) * a
+                nr += hissPresence.1.process(hissHighPass.1.process(noise.gaussian())) * a
+            }
+            let g = noiseEnvelope * gain
+            left[i] = l + nl * g
+            right[i] = r + nr * g
+        }
+    }
+
+    /// 4-point Hermite read `offset` samples behind the write position.
+    @inline(__always) private static func hermite(_ buffer: UnsafeMutablePointer<Float>, _ write: Int, _ offset: Double, _ mask: Int) -> Float {
+        let whole = Int(offset)
+        let frac = Float(offset - Double(whole))
+        let i0 = (write - whole) & mask
+        let xm1 = buffer[(i0 + 1) & mask], x0 = buffer[i0], x1 = buffer[(i0 - 1) & mask], x2 = buffer[(i0 - 2) & mask]
+        let c1 = 0.5 * (x1 - xm1)
+        let c2 = xm1 - 2.5 * x0 + 2 * x1 - 0.5 * x2
+        let c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1)
+        return ((c3 * frac + c2) * frac + c1) * frac + x0
+    }
+}
+
+// MARK: - Audio unit
+
+/// Hands parameters to the render thread without blocking it.
+final class AnalogFXKernel: @unchecked Sendable {
+    let dsp = AnalogDSP()
+    private let pending = OSAllocatedUnfairLock<AnalogFXParameters?>(initialState: nil)
+    fileprivate var inputList: UnsafeMutablePointer<AudioBufferList>?
+    fileprivate var inputBuffer: AVAudioPCMBuffer?
+    fileprivate var capacity: AVAudioFrameCount = 0
+
+    func update(_ parameters: AnalogFXParameters) {
+        pending.withLock { $0 = parameters }
+    }
+
+    /// Render thread: picks up new parameters if the lock is free right now.
+    @inline(__always) fileprivate func takePending() {
+        if let next = pending.withLockIfAvailable({ value -> AnalogFXParameters? in
+            defer { value = nil }
+            return value
+        }) ?? nil {
+            dsp.apply(next)
+        }
+    }
+}
+
+/// The analog chain as an in-process effect audio unit, inserted between the
+/// player's mixer and the engine's main mixer.
+final class AnalogFXAudioUnit: AUAudioUnit {
+    static let componentDescription = AudioComponentDescription(
+        componentType: kAudioUnitType_Effect,
+        componentSubType: 0x616E_6C67,          // 'anlg'
+        componentManufacturer: 0x4376_466C,     // 'CvFl'
+        componentFlags: 0, componentFlagsMask: 0)
+
+    static let registration: Void = {
+        AUAudioUnit.registerSubclass(AnalogFXAudioUnit.self, as: componentDescription,
+                                     name: "Cover Flow: Analog Emulation", version: 1)
+    }()
+
+    let kernel = AnalogFXKernel()
+    private var inputBus: AUAudioUnitBus!
+    private var outputBus: AUAudioUnitBus!
+    private var inputArray: AUAudioUnitBusArray!
+    private var outputArray: AUAudioUnitBusArray!
+
+    override init(componentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = []) throws {
+        try super.init(componentDescription: componentDescription, options: options)
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        inputBus = try AUAudioUnitBus(format: format)
+        outputBus = try AUAudioUnitBus(format: format)
+        inputArray = AUAudioUnitBusArray(audioUnit: self, busType: .input, busses: [inputBus])
+        outputArray = AUAudioUnitBusArray(audioUnit: self, busType: .output, busses: [outputBus])
+        maximumFramesToRender = 4096
+    }
+
+    override var inputBusses: AUAudioUnitBusArray { inputArray }
+    override var outputBusses: AUAudioUnitBusArray { outputArray }
+    override var canProcessInPlace: Bool { true }
+
+    override func allocateRenderResources() throws {
+        try super.allocateRenderResources()
+        let format = inputBus.format
+        guard format.channelCount == 2, outputBus.format.channelCount == 2, !format.isInterleaved,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: maximumFramesToRender) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioUnitErr_FormatNotSupported))
+        }
+        kernel.inputBuffer = buffer
+        kernel.inputList = buffer.mutableAudioBufferList
+        kernel.capacity = maximumFramesToRender
+        kernel.dsp.configure(sampleRate: format.sampleRate)
+    }
+
+    override func deallocateRenderResources() {
+        kernel.inputList = nil
+        kernel.inputBuffer = nil
+        super.deallocateRenderResources()
+    }
+
+    override var internalRenderBlock: AUInternalRenderBlock {
+        let kernel = self.kernel
+        return { _, timestamp, frameCount, _, outputData, _, pullInputBlock in
+            guard let pull = pullInputBlock, let inputList = kernel.inputList else { return kAudioUnitErr_NoConnection }
+            guard frameCount <= kernel.capacity else { return kAudioUnitErr_TooManyFramesToProcess }
+            let input = UnsafeMutableAudioBufferListPointer(inputList)
+            for i in 0..<input.count { input[i].mDataByteSize = frameCount * UInt32(MemoryLayout<Float>.size) }
+            var flags = AudioUnitRenderActionFlags()
+            let status = pull(&flags, timestamp, frameCount, 0, inputList)
+            guard status == noErr else { return status }
+            let output = UnsafeMutableAudioBufferListPointer(outputData)
+            let bytes = Int(frameCount) * MemoryLayout<Float>.size
+            for i in 0..<min(output.count, input.count) {
+                if output[i].mData == nil { output[i].mData = input[i].mData }
+                else if output[i].mData != input[i].mData, let to = output[i].mData, let from = input[i].mData { memcpy(to, from, bytes) }
+                output[i].mDataByteSize = UInt32(bytes)
+            }
+            kernel.takePending()
+            guard output.count >= 2,
+                  let l = output[0].mData?.assumingMemoryBound(to: Float.self),
+                  let r = output[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            kernel.dsp.process(left: l, right: r, frames: Int(frameCount))
+            return noErr
+        }
+    }
+
+    /// An engine node running this unit.
+    static func makeNode() -> (node: AVAudioUnitEffect, kernel: AnalogFXKernel)? {
+        _ = registration
+        let node = AVAudioUnitEffect(audioComponentDescription: componentDescription)
+        guard let unit = node.auAudioUnit as? AnalogFXAudioUnit else { return nil }
+        return (node, unit.kernel)
+    }
+}

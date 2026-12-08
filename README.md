@@ -94,6 +94,38 @@ Back and disc art come from:
 They are kept with the collection's artwork; the audio files aren't changed.
 **Remove Back & Disc Art** in the album panel's menu removes them.
 
+## Vinyl and cassette (macOS)
+
+The media selector in the toolbar, beside the visualizer button, shows every album as a
+**Compact Disc**, **Vinyl LP** or **Cassette**, or **Auto**. Auto reads a format from the
+album's genre tag ("Vinyl", "LP", "Cassette", "Tape", "CD"), otherwise its decade: before
+1980 vinyl, the 1980s cassette, later CD. Right-click an album's **Record**/**Cassette**
+button (or **Flip** for CDs) and use **Show This Album As** to fix one album's media.
+
+- **Vinyl:** a thin cardboard jacket (matte or gloss, worn edges, spine) with the paper
+  inner sleeve and the record peeking out. The record has micro-grooves with quiet bands
+  between tracks, a highlight that stays still while it turns, and a label cut from the
+  cover with the track list printed round it. While the album plays in the centre (or
+  with **F**) it slides out to the right and spins at 33⅓ or 45 RPM, with a slight warp.
+- **Cassette:** a clear case with the J-card, or the bare cassette. The shell (smoked,
+  white or black) has weld seams, five screws, a paper label and a window. While the
+  album plays the cassette slides out and its reels turn: the left pack empties and
+  the right one fills through the whole album, each turning at tape speed over its radius.
+
+**Settings › Analog Emulation** adds the sound, on the playing album only:
+
+| | Default | |
+|---|---|---|
+| Surface Noise / Rumble | 25 % | 20–40 Hz rumble and surface friction |
+| Dust & Scratches | 15 % | clicks and pops (up to 300 a minute) and one scratch ticking every turn |
+| Tape Hiss Level | 20 % | Type I (6–12 kHz, brightest), Type II CrO₂ or Type IV Metal |
+| Wow & Flutter | 10 % | 0.5–1.5 Hz wow up to 0.15 %, 5–12 Hz flutter up to 0.08 % |
+
+Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
+volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
+playback pauses. **Enable Physical Audio FX** turns all of it off. The effects are a
+4 ms insert after the player's mixer, so the visualizer still sees the clean signal.
+
 ## Keep media organized (macOS)
 
 By default Cover Flow plays your files where they are. To keep your music in one
