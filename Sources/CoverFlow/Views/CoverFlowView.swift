@@ -420,12 +420,13 @@ struct CoverItem: View {
 
     @ViewBuilder private var sleeve: some View {
         if media == .vinyl {
-            VinylJacket(album: album, size: size, finish: look.finish)
+            VinylJacket(album: album, size: size, finish: look.finish).equatable()
         } else if media == .cassette {
             if look.cased {
-                CassetteCase(album: album, size: size)
+                CassetteCase(album: album, size: size).equatable()
             } else {
                 CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: false, side: "A", onShelf: true)
+                    .equatable()
             }
         } else if turnStyle == .jewelCase {
             JewelCaseView(openness: flipped ? 1 : 0, album: album, size: size, reduceMotion: reduceMotion)

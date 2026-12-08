@@ -16,6 +16,9 @@ struct AnalogLook: Equatable {
     var cased = true
 
     func media(for album: Album) -> PhysicalMedia {
+        // Called for every visible cover on every frame of a scroll: skip the work when
+        // there is nothing per album to look up.
+        if albumMedia.isEmpty && media != .auto { return media }
         var settings = AnalogSettings()
         settings.media = media
         settings.albumMedia = albumMedia
@@ -172,7 +175,7 @@ struct VinylPackage: View {
                     .offset(x: size * 0.045)
                     .accessibilityHidden(true)
             }
-            VinylJacket(album: album, size: size, finish: look.finish)
+            VinylJacket(album: album, size: size, finish: look.finish).equatable()
         }
         .frame(width: size, height: size)
     }
@@ -293,7 +296,7 @@ struct VinylRecord: View {
             // A slightly warped pressing: a 0.5–1 mm rise and fall, twice a turn.
             let warp = diameter * 0.0025 * sin(2 * radians)
             ZStack {
-                VinylSurface(album: album, diameter: diameter, look: look, tracks: tracks)
+                VinylSurface(album: album, diameter: diameter, look: look, tracks: tracks).equatable()
                     .rotationEffect(.degrees(degrees))
                 VinylHighlight(diameter: diameter)
             }
@@ -553,21 +556,24 @@ struct CassettePackage: View {
                 ZStack {
                     CassetteBody(album: album, width: size * 0.9, shell: look.shell, isPlayingAlbum: isPlayingAlbum, side: "A",
                                  scrubbable: scrubbable && out)
+                        .equatable()
                         .rotationEffect(.degrees(out ? 0 : -90))
                         .offset(x: out ? size * 0.52 : 0)
                         .opacity(out ? 1 : 0)
                         .animation(reduceMotion ? .easeOut(duration: 0.2)
                                    : .spring(response: 0.65, dampingFraction: 0.84).delay(out ? 0.05 : 0), value: out)
                         .accessibilityHidden(true)
-                    CassetteCase(album: album, size: size)
+                    CassetteCase(album: album, size: size).equatable()
                 }
             } else {
                 // Bare: the cassette rests on the shelf; turning it over shows side B.
                 FlippableCover(angle: out ? 180 : 0, reduceMotion: reduceMotion) {
                     CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: isPlayingAlbum, side: "A", onShelf: true,
                                  scrubbable: scrubbable && !out)
+                        .equatable()
                 } back: {
                     CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: false, side: "B", onShelf: true)
+                        .equatable()
                 }
                 .frame(width: size, height: size, alignment: .bottom)
             }
@@ -1151,5 +1157,38 @@ struct TapeTransportButtons: View {
         .buttonStyle(PillButtonStyle(prominent: active))
         .help(active ? "Stop the tape" : "\(name) the tape (click again to stop)")
         .accessibilityLabel(active ? "Stop \(name.lowercased())" : name)
+    }
+}
+
+// MARK: - Redrawing only when something changes
+
+// Cover Flow re-evaluates every visible cover on every frame of a scroll (their shade and
+// shadow change). These parts look the same throughout, so compare them by value and
+// keep what was drawn: the grooves, ring text and blend modes are not cheap to redo.
+
+extension VinylJacket: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.size == rhs.size && lhs.finish == rhs.finish && lhs.album == rhs.album
+    }
+}
+
+extension VinylSurface: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.diameter == rhs.diameter && lhs.look.vinylColor == rhs.look.vinylColor && lhs.look.speed == rhs.look.speed
+            && lhs.album == rhs.album && lhs.tracks == rhs.tracks
+    }
+}
+
+extension CassetteCase: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.size == rhs.size && lhs.album == rhs.album
+    }
+}
+
+extension CassetteBody: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.width == rhs.width && lhs.shell == rhs.shell && lhs.isPlayingAlbum == rhs.isPlayingAlbum
+            && lhs.side == rhs.side && lhs.onShelf == rhs.onShelf && lhs.scrubbable == rhs.scrubbable
+            && lhs.album == rhs.album
     }
 }
