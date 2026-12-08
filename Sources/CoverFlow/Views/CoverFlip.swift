@@ -25,13 +25,15 @@ struct FlippableCover<Front: View, Back: View>: View, Animatable {
     var body: some View {
         let progress = (angle / 180).clamped(0, 1)
         ZStack {
+            // A face that can't be seen isn't built: every cover on the shelf is redrawn
+            // while scrolling, and most are never turned over.
             if reduceMotion {
-                front.opacity(1 - progress)
-                back.opacity(progress)
+                if progress < 1 { front.opacity(1 - progress) }
+                if progress > 0 { back.opacity(progress) }
             } else {
-                front.opacity(angle <= 90 ? 1 : 0)
+                if angle < 180 { front.opacity(angle <= 90 ? 1 : 0) }
                 // Pre-mirrored so it reads correctly once the sleeve has turned.
-                back.scaleEffect(x: -1, y: 1).opacity(angle > 90 ? 1 : 0)
+                if angle > 0 { back.scaleEffect(x: -1, y: 1).opacity(angle > 90 ? 1 : 0) }
             }
         }
         .rotation3DEffect(.degrees(reduceMotion ? 0 : angle), axis: (x: 0, y: 1, z: 0), perspective: 0.42)
@@ -243,8 +245,10 @@ struct JewelCaseView: View, Animatable {
     var body: some View {
         let shown = openness.clamped(0, 1)
         ZStack(alignment: .leading) {
-            tray
-                .opacity(shown > 0.001 ? 1 : 0)
+            // Closed, only the lid shows: don't build the tray or the booklet.
+            if shown > 0.001 {
+                tray
+            }
             lid
                 .modifier(LidMotion(angle: angle, openness: shown, reduceMotion: reduceMotion))
         }
@@ -272,9 +276,11 @@ struct JewelCaseView: View, Animatable {
                 RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.18 * plastic), lineWidth: 1)
             }
             .opacity(abs(angle) <= 90 ? 1 : 0)
-            lidInside
-                .scaleEffect(x: -1, y: 1)
-                .opacity(abs(angle) > 90 ? 1 : 0)
+            if openness > 0.001 {
+                lidInside
+                    .scaleEffect(x: -1, y: 1)
+                    .opacity(abs(angle) > 90 ? 1 : 0)
+            }
         }
         .frame(width: size, height: size)
     }
