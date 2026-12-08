@@ -210,6 +210,35 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertEqual(Double(quiet[24_000...].map { abs($0) }.max() ?? 0), 0.1, accuracy: 0.003)
     }
 
+    func testVinylAndTapeSoundDifferent() {
+        // Vinyl: bass in mono (a 50 Hz side signal mostly gone), the mid nearly untouched.
+        let fs = 48_000.0
+        let record = AnalogDSP()
+        record.apply(AnalogFXParameters(vinylColor: 1))
+        let side = run(record, seconds: 1) { Float(sin(2 * Double.pi * 50 * Double($0) / fs)) * 0.3 }
+        let sideOut = zip(side.left, side.right).map { ($0 - $1) * 0.5 }
+        let plain = AnalogDSP()
+        plain.apply(AnalogFXParameters())
+        let reference = run(plain, seconds: 1) { Float(sin(2 * Double.pi * 50 * Double($0) / fs)) * 0.3 }.left
+        XCTAssertLessThan(rmsDB(sideOut[24_000...]), rmsDB(reference[24_000...]) - 10, "bass is cut to mono")
+        let mono = AnalogDSP()
+        mono.apply(AnalogFXParameters(vinylColor: 1))
+        let mid = run(mono, seconds: 1) { Float(sin(2 * Double.pi * 1_000 * Double($0) / fs)) * 0.3 }.left
+        XCTAssertEqual(rmsDB(mid[24_000...]), rmsDB(reference[24_000...]), accuracy: 2.5)
+
+        // Tape: ferric tape loses the top end that metal keeps.
+        func top(_ type: TapeType) -> Double {
+            let dsp = AnalogDSP()
+            dsp.apply(AnalogFXParameters(tapeType: type, tapeColor: 1))
+            return rmsDB(run(dsp, seconds: 0.5) { Float(sin(2 * Double.pi * 14_000 * Double($0) / fs)) * 0.05 }.left[12_000...])
+        }
+        XCTAssertLessThan(top(.typeI), top(.typeIV) - 2)
+        // And the two never colour a CD.
+        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .cd, playing: true, volume: 1).vinylColor, 0)
+        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: true, volume: 1).vinylColor, 1)
+        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .cassette, playing: true, volume: 1).vinylColor, 0)
+    }
+
     // MARK: Cassette reels
 
     func testReelsTradeTapeAndTurnAtTapeSpeed() {

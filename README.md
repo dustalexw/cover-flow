@@ -158,7 +158,15 @@ art shows, so they're off for editions. This application uses Discogs' API but i
 affiliated with, sponsored or endorsed by Discogs. Edition artwork is kept apart from the album's own and shown when the album is
 displayed as that media.
 
-Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
+The two sound like themselves, not just CD plus noise. **Vinyl** gets a moving-magnet
+cartridge's tone (a little warmth and air, nothing above 18.5 kHz), bass cut to mono below
+150 Hz with slight crosstalk as records are, a trace of second-harmonic groove distortion,
+and the slow once-a-turn pitch sway of a slightly warped pressing (±0.07 % at 33⅓ or 45).
+**Cassettes** get the playback head's bump around 65 Hz, treble that saturates before the
+rest (emphasised into the tape and back out, so loud cymbals compress), a roll-off that
+depends on the tape (Type I from 11 kHz, Type II 14 kHz, Type IV 16.5 kHz), a head a hair off
+azimuth, random wow and flutter, and, on worn tape, brief dropouts where the treble
+fades for a moment. Noise follows the
 volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
 playback pauses. **Enable Physical Audio FX** turns all of it off. The effects are a
 4 ms insert after the player's mixer.

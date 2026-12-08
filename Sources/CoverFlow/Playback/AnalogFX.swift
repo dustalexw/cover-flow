@@ -68,6 +68,8 @@ enum TapeType: String, CaseIterable, Identifiable, Sendable {
     /// hard the tape saturates.
     var hissLevel: Float { self == .typeI ? 1 : self == .typeII ? 0.55 : 0.42 }
     var hissPresenceDB: Double { self == .typeI ? 6 : self == .typeII ? 2.5 : 1.5 }
+    /// Where the treble falls away: ferric tape loses the top first, metal keeps the most.
+    var rollOff: Double { self == .typeI ? 11_000 : self == .typeII ? 14_000 : 16_500 }
     var saturation: Float { self == .typeI ? 0.9 : self == .typeII ? 0.7 : 0.5 }
 }
 
@@ -199,6 +201,10 @@ struct AnalogFXParameters: Equatable, Sendable {
     var wowFlutter: Float = 0
     /// Tape saturation and high-frequency roll-off (1 for cassettes).
     var tapeColor: Float = 0
+    /// The sound of a record on a turntable (1 for vinyl): the cartridge's tone, bass
+    /// cut to mono and a little crosstalk, a trace of groove distortion, and the gentle
+    /// once-a-turn pitch sway of a slightly warped, off-centre pressing.
+    var vinylColor: Float = 0
     /// Whether noise should sound: playing, or paused with auto-mute off.
     var noiseOn = false
     var fadeSeconds: Double = AnalogSettings.Default.fadeSeconds
@@ -228,6 +234,7 @@ struct AnalogFXParameters: Equatable, Sendable {
         case .vinyl:
             p.surfaceNoise = unit(settings.surfaceNoise)
             p.dust = unit(settings.dust)
+            p.vinylColor = 1
         case .cassette:
             p.hiss = unit(settings.hiss)
             p.wowFlutter = unit(settings.wowFlutter)
@@ -238,7 +245,7 @@ struct AnalogFXParameters: Equatable, Sendable {
         return p
     }
 
-    var isActive: Bool { surfaceNoise > 0 || dust > 0 || hiss > 0 || wowFlutter > 0 || tapeColor > 0 }
+    var isActive: Bool { surfaceNoise > 0 || dust > 0 || hiss > 0 || wowFlutter > 0 || tapeColor > 0 || vinylColor > 0 }
 }
 
 // MARK: - DSP
@@ -330,6 +337,26 @@ final class AnalogDSP {
 
     // Smoothed amounts.
     private var surface: Float = 0, dust: Float = 0, hiss: Float = 0, wow: Float = 0, color: Float = 0, gain: Float = 1
+    private var vinyl: Float = 0
+
+    // Tape: the playback head's low-frequency bump, treble that saturates first
+    // (emphasised into the tape, de-emphasised after), a head slightly off azimuth, and
+    // now and then a dropout where the oxide is worn.
+    private var headBump = (Biquad(), Biquad()), tapeSubsonic = (Biquad(), Biquad())
+    private var preEmphasis = (Biquad(), Biquad()), deEmphasis = (Biquad(), Biquad())
+    private var rollOffType: TapeType?
+    private var azimuth = 0.0
+    private var dropoutPhase = 0.0, dropoutStep = 0.0
+    private var dropoutDepth: (Float, Float) = (0, 0)
+    private var dropoutLow: (Float, Float) = (0, 0), dropoutCoefficient: Float = 0
+
+    // Vinyl: pickup tone, mono bass, groove distortion and the warp.
+    private var cartridgeBass = Biquad(), cartridgePresence = (Biquad(), Biquad()), cartridgeTop = (Biquad(), Biquad())
+    private var sideHighPass = Biquad()
+    private var grooveDC: (Float, Float) = (0, 0)
+    private var warpPhase = 0.0
+    /// Pitch sway of a warped record: ±0.07 % once a turn, a little twice a turn.
+    static let warpDepth = 0.0007
     /// The noise fade (0 silent … 1 full), ramped over the fade time.
     private(set) var noiseEnvelope: Float = 0
     private var smoothing: Float = 0
@@ -464,6 +491,23 @@ final class AnalogDSP {
         windAir = Biquad(.highPass, frequency: 6_000, q: 0.7, sampleRate: sampleRate)
         tapeLowPass = (Biquad(.lowPass, frequency: 15_000, q: 0.6, sampleRate: sampleRate),
                        Biquad(.lowPass, frequency: 15_000, q: 0.6, sampleRate: sampleRate))
+        headBump = (Biquad(.peaking(db: 1.8), frequency: 65, q: 1.4, sampleRate: sampleRate),
+                    Biquad(.peaking(db: 1.8), frequency: 65, q: 1.4, sampleRate: sampleRate))
+        tapeSubsonic = (Biquad(.highPass, frequency: 28, q: 0.7, sampleRate: sampleRate),
+                        Biquad(.highPass, frequency: 28, q: 0.7, sampleRate: sampleRate))
+        preEmphasis = (Biquad(.peaking(db: 6), frequency: 6_000, q: 0.5, sampleRate: sampleRate),
+                       Biquad(.peaking(db: 6), frequency: 6_000, q: 0.5, sampleRate: sampleRate))
+        deEmphasis = (Biquad(.peaking(db: -6), frequency: 6_000, q: 0.5, sampleRate: sampleRate),
+                      Biquad(.peaking(db: -6), frequency: 6_000, q: 0.5, sampleRate: sampleRate))
+        rollOffType = nil
+        azimuth = 0.00006 * sampleRate
+        dropoutCoefficient = Float(1 - exp(-2 * Double.pi * 2_000 / sampleRate))
+        cartridgeBass = Biquad(.peaking(db: 1.2), frequency: 110, q: 0.7, sampleRate: sampleRate)
+        cartridgePresence = (Biquad(.peaking(db: 1.5), frequency: 11_000, q: 1.2, sampleRate: sampleRate),
+                             Biquad(.peaking(db: 1.5), frequency: 11_000, q: 1.2, sampleRate: sampleRate))
+        cartridgeTop = (Biquad(.lowPass, frequency: 18_500, q: 0.7, sampleRate: sampleRate),
+                        Biquad(.lowPass, frequency: 18_500, q: 0.7, sampleRate: sampleRate))
+        sideHighPass = Biquad(.highPass, frequency: 150, q: 0.7, sampleRate: sampleRate)
         hissHighPass = (Biquad(.highPass, frequency: 1_800, q: 0.6, sampleRate: sampleRate),
                         Biquad(.highPass, frequency: 1_800, q: 0.6, sampleRate: sampleRate))
         hissTapeType = nil
@@ -506,6 +550,11 @@ final class AnalogDSP {
             trigger(amplitude: 0.12, decayMs: 4, pan: -0.2)
         }
         updateHissContour(next.tapeType)
+        if rollOffType != next.tapeType {
+            rollOffType = next.tapeType
+            tapeLowPass.0.set(.lowPass, frequency: next.tapeType.rollOff, q: 0.6, sampleRate: sampleRate)
+            tapeLowPass.1.set(.lowPass, frequency: next.tapeType.rollOff, q: 0.6, sampleRate: sampleRate)
+        }
         // Needle drop when a record starts playing.
         if next.noiseOn && !wasOn && (next.surfaceNoise > 0 || next.dust > 0) {
             thumpAmplitude = 0.04 + 0.08 * max(next.surfaceNoise, next.dust)
@@ -598,6 +647,7 @@ final class AnalogDSP {
             hiss += (p.hiss - hiss) * k
             wow += (p.wowFlutter - wow) * k
             color += (p.tapeColor - color) * k
+            vinyl += (p.vinylColor - vinyl) * k
             gain += (p.outputGain - gain) * k
             if noiseEnvelope < envelopeTarget { noiseEnvelope = min(envelopeTarget, noiseEnvelope + fadeStep) }
             else if noiseEnvelope > envelopeTarget { noiseEnvelope = max(envelopeTarget, noiseEnvelope - fadeStep) }
@@ -614,6 +664,13 @@ final class AnalogDSP {
                                                + 0.3 / (w * flutterRates.1) * cos(flutterPhases.1)
                                                + 0.2 / (w * flutterRates.2) * cos(flutterPhases.2))
             }
+            if vinyl > 0.0001 {
+                // The warp: a slow sway once a turn (and a little twice a turn).
+                let w = 2 * Double.pi / p.rotationSeconds
+                offset += fs * Self.warpDepth * Double(vinyl) / w * (cos(warpPhase) + 0.25 * cos(2 * warpPhase))
+            }
+            warpPhase += 2 * Double.pi / (p.rotationSeconds * fs)
+            if warpPhase > 2 * Double.pi { warpPhase -= 2 * Double.pi }
             wowPhase += 2 * Double.pi * wowRate / fs
             flutterPhases.0 += 2 * Double.pi * flutterRates.0 / fs
             flutterPhases.1 += 2 * Double.pi * flutterRates.1 / fs
@@ -632,16 +689,52 @@ final class AnalogDSP {
                 if flutterPhases.2 > 2 * Double.pi { flutterPhases.2 -= 2 * Double.pi }
             }
             var l = Self.hermite(delayL, writeIndex, offset, mask)
-            var r = Self.hermite(delayR, writeIndex, offset, mask)
+            // A tape head a hair off azimuth: the right track lags a few hundredths of a ms.
+            var r = Self.hermite(delayR, writeIndex, offset + azimuth * Double(color), mask)
             writeIndex = (writeIndex + 1) & mask
 
-            // Tape: soft saturation of the peaks, then a gentle roll-off above 15 kHz.
+            // Tape: the head bump, treble emphasised into saturation and back out (so loud
+            // highs compress first), then the tape type's roll-off.
             if color > 0.0001 {
-                let sl = tanhf(saturation * l) / saturation, sr = tanhf(saturation * r) / saturation
-                l += (sl - l) * color; r += (sr - r) * color
+                var tl = headBump.0.process(tapeSubsonic.0.process(l)), tr = headBump.1.process(tapeSubsonic.1.process(r))
+                tl = preEmphasis.0.process(tl); tr = preEmphasis.1.process(tr)
+                tl = tanhf(saturation * tl) / saturation; tr = tanhf(saturation * tr) / saturation
+                tl = deEmphasis.0.process(tl); tr = deEmphasis.1.process(tr)
+                l += (tl - l) * color; r += (tr - r) * color
+                // Dropouts: worn oxide briefly loses the treble (and a little level).
+                if dropoutStep == 0, wow > 0.0001, noise.unit() < 0.15 * wow / Float(fs) {
+                    dropoutPhase = 0
+                    dropoutStep = 1 / ((0.03 + 0.09 * Double(noise.unit())) * fs)
+                    let depth = 0.35 + 0.5 * noise.unit()
+                    dropoutDepth = (depth, min(0.9, depth * (0.6 + 0.8 * noise.unit())))
+                }
+                dropoutLow.0 += (l - dropoutLow.0) * dropoutCoefficient
+                dropoutLow.1 += (r - dropoutLow.1) * dropoutCoefficient
+                if dropoutStep > 0 {
+                    let shape = Float(sin(Double.pi * dropoutPhase)); let dip = shape * shape * color
+                    l = dropoutLow.0 * (1 - 0.3 * dropoutDepth.0 * dip) + (l - dropoutLow.0) * (1 - dropoutDepth.0 * dip)
+                    r = dropoutLow.1 * (1 - 0.3 * dropoutDepth.1 * dip) + (r - dropoutLow.1) * (1 - dropoutDepth.1 * dip)
+                    dropoutPhase += dropoutStep
+                    if dropoutPhase >= 1 { dropoutStep = 0 }
+                }
             }
             let fl = tapeLowPass.0.process(l), fr = tapeLowPass.1.process(r)
             l += (fl - l) * color; r += (fr - r) * color
+
+            // Vinyl: bass cut to mono (as records are), a little crosstalk, a trace of
+            // second-harmonic groove distortion, and a moving-magnet cartridge's tone.
+            if vinyl > 0.0001 {
+                let mid = (l + r) * 0.5, side = (l - r) * 0.5
+                let narrowed = sideHighPass.process(side) * 0.94
+                var m = mid + 0.035 * mid * mid
+                // Block the distortion's DC.
+                let blocked = m - grooveDC.0 + 0.9987 * grooveDC.1
+                grooveDC = (m, blocked); m = cartridgeBass.process(blocked)
+                var vl = m + narrowed, vr = m - narrowed
+                vl = cartridgeTop.0.process(cartridgePresence.0.process(vl))
+                vr = cartridgeTop.1.process(cartridgePresence.1.process(vr))
+                l += (vl - l) * vinyl; r += (vr - r) * vinyl
+            }
 
             // The record held by hand: play the recent past at the hand's speed.
             if !scratchActive {
