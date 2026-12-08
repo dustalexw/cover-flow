@@ -27,6 +27,34 @@ final class SpinesLetteringLogoTests: XCTestCase {
         XCTAssertNil(MusicLookupClient.defaultChoices(Array(archive.prefix(1))).spine)
     }
 
+    func testBackCoversAreOfferedAsSpinesToCropFromTheRightEdge() throws {
+        let back = ArtCandidate(kind: .back, disc: nil, url: URL(string: "https://i.discogs.com/a.jpg#back")!,
+                                previewURL: nil, source: .discogs, note: "1997 · GB")
+        let spine = try XCTUnwrap(back.asSpineFromBack)
+        XCTAssertEqual(spine.kind, .spine)
+        XCTAssertTrue(spine.fromBack)
+        XCTAssertEqual(spine.url.fragment, "spine")
+        XCTAssertNotEqual(spine.url, back.url)
+        XCTAssertNil(spine.asSpineFromBack)
+        // Never picked for you: the crop needs a look.
+        XCTAssertNil(MusicLookupClient.defaultChoices([spine]).spine)
+
+        // A 400 × 100 image, red on the right-hand 5.5%.
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 400, height: 100).fill()
+        NSColor.red.setFill(); NSRect(x: 378, y: 0, width: 22, height: 100).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let strip = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(ArtCandidate.crop(png, to: ArtCandidate.defaultSpineCrop))))
+        XCTAssertEqual(strip.pixelsWide, 22, accuracy: 1)
+        XCTAssertEqual(strip.pixelsHigh, 100)
+        XCTAssertGreaterThan(strip.colorAt(x: 10, y: 50)?.redComponent ?? 0, 0.9)
+        XCTAssertLessThan(strip.colorAt(x: 10, y: 50)?.greenComponent ?? 1, 0.2)
+    }
+
     func testSpinesAreKeptPerMediaAndOlderLibrariesStillRead() throws {
         var album = Album(id: UUID(), groupKey: "k", title: "T", artist: "A", year: nil, genre: nil, trackIDs: [],
                           artworkFile: nil, artworkPixelWidth: nil, artworkPixelHeight: nil, artworkVersion: 0,

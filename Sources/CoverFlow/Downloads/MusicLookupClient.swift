@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 struct LyricMatch: Decodable, Identifiable, Sendable {
     let id: Int
@@ -512,6 +513,41 @@ struct ArtCandidate: Identifiable, Sendable, Equatable {
     let source: ArtSource
     /// "2009 · GB", "Disc 2", "12 likes"…
     var note: String = ""
+    /// A back cover offered as a spine: the spine is cropped from its edge (on Discogs
+    /// and in many scans it's the strip at the far right).
+    var fromBack = false
+
+    /// This back cover offered on the Spine tab (a fragment keeps the two offers apart).
+    var asSpineFromBack: ArtCandidate? {
+        guard kind == .back, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.fragment = "spine"
+        guard let tagged = parts.url else { return nil }
+        let label = ["Crop from back", note].filter { !$0.isEmpty }.joined(separator: " · ")
+        return ArtCandidate(kind: .spine, disc: nil, url: tagged, previewURL: previewURL, source: source, note: label, fromBack: true)
+    }
+
+    /// Where a spine usually sits on a back cover: a strip along the right edge, about
+    /// as wide as a jewel-case tray card's spine (6.5 mm of 151 mm), with a little spare.
+    static let defaultSpineCrop = CGRect(x: 0.945, y: 0, width: 0.055, height: 1)
+
+    /// The image cropped to `rect` (normalized, origin at the top left), as JPEG, or nil
+    /// when it can't be read. Used for spines cropped from a back cover.
+    static func crop(_ data: Data, to rect: CGRect) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 6000,
+              ] as CFDictionary) else { return nil }
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let area = CGRect(x: rect.minX * w, y: rect.minY * h, width: rect.width * w, height: rect.height * h)
+            .integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
+        guard area.width >= 2, area.height >= 2, let cropped = image.cropping(to: area) else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out as CFMutableData, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, cropped, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
 }
 
 extension MusicLookupClient {
@@ -633,7 +669,7 @@ extension MusicLookupClient {
         let fanart = perDisc(discs.filter { $0.source == .fanartTV })
         let cutOuts = fanart.isEmpty ? perDisc(discs.filter { $0.source == .theAudioDB }) : fanart
         // Spines are scans (the archive) or TheAudioDB's; the first is the chosen release's.
-        let spine = candidates.first { $0.kind == .spine }
+        let spine = candidates.first { $0.kind == .spine && !$0.fromBack }
         return (front, back, !cutOuts.isEmpty && cutOuts.count >= scans.count ? cutOuts : scans, spine)
     }
 

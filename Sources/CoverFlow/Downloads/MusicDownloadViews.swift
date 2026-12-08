@@ -150,6 +150,11 @@ struct ArtworkDownloadView: View {
     @State private var front: Choice = .keep
     @State private var back: Choice = .keep
     @State private var spine: Choice = .keep
+    /// The part of the chosen spine image to keep (normalized, top-left origin); nil
+    /// keeps all of it. Set to the right-hand strip for a back cover.
+    @State private var spineCrop: CGRect?
+    /// Full-size images for the crop editor (previews are too small to crop from).
+    @State private var cropSources: [URL: Data] = [:]
     @State private var discs: [Int: Choice] = [:]
     /// Booklet pages by page number.
     @State private var pages: [Int: Choice] = [:]
@@ -241,7 +246,10 @@ struct ArtworkDownloadView: View {
     /// Images from the sources that are on, for the kinds you want, without duplicates.
     private var candidates: [ArtCandidate] {
         var seen = Set<URL>()
-        return sources.flatMap { found[$0] ?? [] }.filter { wants($0.kind) && seen.insert($0.url).inserted }
+        let all = sources.flatMap { found[$0] ?? [] }
+        // Back covers are offered as spines too, to crop the spine from their edge.
+        let backs = kinds.contains(.spine) && wants(.spine) ? all.compactMap(\.asSpineFromBack) : []
+        return (all + backs).filter { wants($0.kind) && seen.insert($0.url).inserted }
     }
 
     /// The album's discs, plus any that already have art or a choice, plus ones added
@@ -442,6 +450,7 @@ struct ArtworkDownloadView: View {
         .onChange(of: [wantFront, wantBack, wantSpine, wantDisc, wantBooklet]) { _ in applyDefaults(); loadPreviews() }
         .onChange(of: tab) { _ in loadPreviews() }
         .onChange(of: format) { _ in switchFormat() }
+        .onChange(of: spine) { value in spineChoiceChanged(value) }
         .onDisappear(perform: cancelAll)
     }
 
@@ -523,13 +532,18 @@ struct ArtworkDownloadView: View {
                 .pickerStyle(.segmented).labelsHidden()
             }
             HStack(alignment: .top, spacing: 16) {
-                ZStack {
-                    ArtworkDownloadPreview(data: shownImage, circle: tab == .disc)
-                    if currentChoice == .remove {
-                        Image(systemName: "trash").font(.system(size: 34)).foregroundStyle(.secondary)
+                if tab == .spine, let source = spineCropSource {
+                    SpineCropEditor(data: source, crop: $spineCrop)
+                        .frame(width: 300, height: 220)
+                } else {
+                    ZStack {
+                        ArtworkDownloadPreview(data: shownImage, circle: tab == .disc)
+                        if currentChoice == .remove {
+                            Image(systemName: "trash").font(.system(size: 34)).foregroundStyle(.secondary)
+                        }
                     }
+                    .frame(width: 220, height: 220)
                 }
-                .frame(width: 220, height: 220)
                 VStack(alignment: .leading, spacing: 8) {
                     if tab == .disc && !isEdition {
                         HStack {
@@ -616,6 +630,33 @@ struct ArtworkDownloadView: View {
                 .padding(.vertical, 4)
             }
             .frame(height: 140)
+        }
+    }
+
+    /// The full image behind the chosen spine, for cropping: a chosen file, or the
+    /// downloaded image of a chosen candidate (fetched when it's picked).
+    private var spineCropSource: Data? {
+        switch spine {
+        case .file(_, let data): return data
+        case .online(let candidate): return cropSources[candidate.url] ?? (candidate.fromBack ? nil : previews[candidate.url])
+        default: return nil
+        }
+    }
+
+    /// A back cover starts cropped to its right-hand strip; a spine scan or file starts
+    /// whole. The full image is fetched for cropping.
+    private func spineChoiceChanged(_ value: Choice) {
+        switch value {
+        case .online(let candidate):
+            spineCrop = candidate.fromBack ? ArtCandidate.defaultSpineCrop : nil
+            guard cropSources[candidate.url] == nil else { return }
+            Task {
+                if let data = try? await MusicLookupClient.shared.image(candidate.url), Self.isImage(data) {
+                    cropSources[candidate.url] = data
+                }
+            }
+        default:
+            spineCrop = nil
         }
     }
 
@@ -852,6 +893,7 @@ struct ArtworkDownloadView: View {
         let saveExtras = onUseExtras, removeExtras = onRemoveExtras
         let edition: PhysicalMedia? = isEdition ? format : nil, saveEdition = onUseEdition
         let saveSpine = onUseSpine, spineFormat = spineFormat
+        let crop = spineCrop.flatMap { $0 == CGRect(x: 0, y: 0, width: 1, height: 1) ? nil : $0 }
         saveWork = Task {
             defer { saving = false }
             do {
@@ -892,6 +934,13 @@ struct ArtworkDownloadView: View {
                     else if edition != nil { extras.append((kind: item.kind.editionKind, disc: nil, data: data)) }
                     else if item.kind == .front { frontData = data }
                     else if let kind = item.kind.imageKind { extras.append((kind: kind, disc: item.disc, data: data)) }
+                }
+                if let crop, let whole = newSpine {
+                    guard let strip = ArtCandidate.crop(whole, to: crop) else {
+                        message = "Couldn’t crop the spine from that image. Try another one."
+                        return
+                    }
+                    newSpine = strip
                 }
                 if let saveSpine, newSpine != nil || removeSpine { try await saveSpine(spineFormat, newSpine) }
                 if let edition, let saveEdition {
@@ -934,5 +983,71 @@ private struct ArtworkDownloadPreview: View {
     private var placeholder: some View {
         RoundedRectangle(cornerRadius: circle ? 1000 : 8).fill(.quaternary)
             .overlay { Image(systemName: circle ? "opticaldisc" : "photo").font(.largeTitle).foregroundStyle(.secondary) }
+    }
+}
+
+/// Picks the spine out of a larger image, usually a back cover photo with the spine along
+/// its right edge: drag across the image to mark the spine, or use the quick buttons.
+struct SpineCropEditor: View {
+    let data: Data
+    @Binding var crop: CGRect?
+    @State private var dragStart: CGPoint?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            GeometryReader { geometry in
+                let size = Self.imageSize(data) ?? CGSize(width: 1, height: 1)
+                let scale = min(geometry.size.width / size.width, geometry.size.height / size.height)
+                let shown = CGSize(width: size.width * scale, height: size.height * scale)
+                let origin = CGPoint(x: (geometry.size.width - shown.width) / 2, y: (geometry.size.height - shown.height) / 2)
+                let rect = crop ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+                let frame = CGRect(x: origin.x + rect.minX * shown.width, y: origin.y + rect.minY * shown.height,
+                                   width: rect.width * shown.width, height: rect.height * shown.height)
+                ZStack(alignment: .topLeading) {
+                    ArtworkDownloadPreview(data: data)
+                        .frame(width: shown.width, height: shown.height)
+                        .offset(x: origin.x, y: origin.y)
+                    // Everything outside the spine is dimmed.
+                    Path { path in
+                        path.addRect(CGRect(origin: origin, size: shown))
+                        path.addRect(frame)
+                    }
+                    .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+                    Rectangle()
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .frame(width: max(2, frame.width), height: max(2, frame.height))
+                        .offset(x: frame.minX, y: frame.minY)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 2)
+                    .onChanged { value in
+                        func point(_ p: CGPoint) -> CGPoint {
+                            CGPoint(x: ((p.x - origin.x) / shown.width).clamped(0, 1),
+                                    y: ((p.y - origin.y) / shown.height).clamped(0, 1))
+                        }
+                        let a = point(value.startLocation), b = point(value.location)
+                        let marked = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+                        if marked.width > 0.005, marked.height > 0.02 { crop = marked }
+                    })
+            }
+            HStack(spacing: 6) {
+                Button("Right Edge") { crop = ArtCandidate.defaultSpineCrop }
+                Button("Left Edge") { crop = CGRect(x: 0, y: 0, width: ArtCandidate.defaultSpineCrop.width, height: 1) }
+                Button("Whole Image") { crop = nil }
+            }
+            .controlSize(.small)
+            Text("Drag across the image to mark the spine.").font(.caption2).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Spine crop")
+    }
+
+    static func imageSize(_ data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              var w = props[kCGImagePropertyPixelWidth] as? Int, var h = props[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0 else { return nil }
+        if let orientation = props[kCGImagePropertyOrientation] as? Int, orientation >= 5 { swap(&w, &h) }
+        return CGSize(width: w, height: h)
     }
 }
