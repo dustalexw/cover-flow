@@ -296,6 +296,13 @@ follows the music without lag. Metal styles run at up to 120 Hz, lines are sharp
 full resolution, dark gradients no longer band, and there are new, more reactive
 psychedelic and spacey styles, including a rebuilt Aurora.
 
+**Vinyl and cassette.** Show albums as a vinyl LP, a cassette or a CD from the new
+toolbar selector, or let Auto choose from the genre tag or decade. Records slide out
+of their jackets and spin while they play, and you can grab one and scratch it;
+cassettes turn their reels across the whole album, with Rewind and Fast Forward.
+Optional analog sound adds surface noise, clicks and rumble to vinyl, and hiss, wow
+and flutter to tape (**Settings › Analog Emulation**).
+
 **Keep media organized.** Optionally copy or move imported music into
 `Artist/Album/01 Title` folders under `~/Music/Cover Flow` (or a folder you choose),
 and organize music you imported earlier. Find Lyrics also retries LRCLIB’s brief
