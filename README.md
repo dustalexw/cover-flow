@@ -124,7 +124,7 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
 Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
 volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
 playback pauses. **Enable Physical Audio FX** turns all of it off. The effects are a
-4 ms insert after the player's mixer, so the visualizer still sees the clean signal.
+4 ms insert after the player's mixer.
 
 ## Keep media organized (macOS)
 
