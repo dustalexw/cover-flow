@@ -144,6 +144,62 @@ final class TrimmedLogoCache: @unchecked Sendable {
         let image = full.cropping(to: crop) ?? full
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
+
+    /// A scan with the plain margins around it cut off: rows and columns along each edge
+    /// that are nearly all the scanner's background colour (taken from the corners). A
+    /// spine scanned on a wide white bed would otherwise be squeezed into a sliver.
+    static func trimmedScan(_ url: URL) -> NSImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let full = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1600,
+              ] as CFDictionary) else { return nil }
+        let width = full.width, height = full.height
+        guard width >= 4, height >= 4 else { return nil }
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn: Bool = rgba.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(full, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        let whole = NSImage(cgImage: full, size: NSSize(width: width, height: height))
+        guard drawn else { return whole }
+        // The background: the most common of the four corner colours.
+        func pixel(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+            let i = (y * width + x) * 4
+            return (Int(rgba[i]), Int(rgba[i + 1]), Int(rgba[i + 2]))
+        }
+        let corners = [pixel(0, 0), pixel(width - 1, 0), pixel(0, height - 1), pixel(width - 1, height - 1)]
+        func close(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Bool {
+            abs(a.0 - b.0) <= 38 && abs(a.1 - b.1) <= 38 && abs(a.2 - b.2) <= 38
+        }
+        guard let paper = corners.max(by: { a, b in corners.filter { close($0, a) }.count < corners.filter { close($0, b) }.count }),
+              corners.filter({ close($0, paper) }).count >= 2 else { return whole }
+        // A line is margin while fewer than 3% of its pixels differ from the background.
+        func columnIsMargin(_ x: Int, _ y0: Int, _ y1: Int) -> Bool {
+            var differ = 0
+            for y in y0..<y1 where !close(pixel(x, y), paper) { differ += 1 }
+            return differ * 33 < (y1 - y0)
+        }
+        func rowIsMargin(_ y: Int, _ x0: Int, _ x1: Int) -> Bool {
+            var differ = 0
+            for x in x0..<x1 where !close(pixel(x, y), paper) { differ += 1 }
+            return differ * 33 < (x1 - x0)
+        }
+        var left = 0, right = width - 1, top = 0, bottom = height - 1
+        while left < right && columnIsMargin(left, 0, height) { left += 1 }
+        while right > left && columnIsMargin(right, 0, height) { right -= 1 }
+        while top < bottom && rowIsMargin(top, left, right + 1) { top += 1 }
+        while bottom > top && rowIsMargin(bottom, left, right + 1) { bottom -= 1 }
+        let crop = CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+        // Keep the scan as it is if trimming would leave almost nothing (a blank image).
+        guard crop.width >= 4, crop.height >= 4, crop.width * crop.height >= CGFloat(width * height) * 0.02,
+              let image = full.cropping(to: crop) else { return whole }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
 }
 
 /// Album and artist logo items for an album's menus.

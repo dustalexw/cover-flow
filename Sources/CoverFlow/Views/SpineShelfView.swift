@@ -365,14 +365,36 @@ struct SpineSizeControl: View {
 struct SpineScanView: View {
     let image: AlbumImage
     let size: CGSize
+    @EnvironmentObject private var library: LibraryStore
+    @State private var loaded: (file: String, image: NSImage)?
+
+    private var key: String { "scan:" + image.file }
 
     var body: some View {
-        let lying = image.pixelWidth > image.pixelHeight
-        AlbumImageView(image: image, pointSize: max(size.width, size.height), cornerRadius: 0, stretch: true)
-            .frame(width: lying ? size.height : size.width, height: lying ? size.width : size.height)
-            .rotationEffect(.degrees(lying ? 90 : 0))
-            .frame(width: size.width, height: size.height)
-            .clipped()
-            .accessibilityHidden(true)
+        let shown = loaded?.file == image.file ? loaded?.image : TrimmedLogoCache.shared.cached(key)
+        Group {
+            if let shown {
+                // Read upright: a scan lying on its side is turned.
+                let lying = shown.size.width > shown.size.height
+                Image(nsImage: shown)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: lying ? size.height : size.width, height: lying ? size.width : size.height)
+                    .rotationEffect(.degrees(lying ? 90 : 0))
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .accessibilityHidden(true)
+        .task(id: image.file) {
+            guard TrimmedLogoCache.shared.cached(key) == nil else { return }
+            let url = library.artwork.fileURL(image.file), key = key, file = image.file
+            if let trimmed = await Task.detached(priority: .userInitiated, operation: { TrimmedLogoCache.trimmedScan(url) }).value {
+                TrimmedLogoCache.shared.store(trimmed, for: key)
+                loaded = (file, trimmed)
+            }
+        }
     }
 }
