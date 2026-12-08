@@ -146,6 +146,10 @@ through the whole queue and clunk in and out. The wind is synthesized fresh each
 motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack
 ticks against the shell, and now and then a guide squeals. The reels race. Playback carries on from the new place.
 
+Turning a record or cassette over (F, Option-click, or the Record/Cassette button) flips
+the sleeve or case to its back, as a CD does, with the record or tape slid out: the
+edition's own back from Find Artwork Online when there is one, otherwise the album's.
+
 **Find Artwork Online…** (album menu) has CD, Vinyl and Cassette tabs at the top and opens
 on the media the album is shown as. Vinyl and cassette work just like CD, with the same
 search, previews and picks: choose a sleeve or J-card, a back, and the record label or
