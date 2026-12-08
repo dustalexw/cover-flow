@@ -418,26 +418,12 @@ struct CoverItem: View {
     /// turning (F) toggles that, so it also puts a playing record back.
     private var mediaOut: Bool { flipped != (isPlayingAlbum && isPlaying && emphasis > 0.98) }
 
-    @ViewBuilder private var sleeve: some View {
-        if media == .vinyl {
-            VinylJacket(album: album, size: size, finish: look.finish).equatable()
-        } else if media == .cassette {
-            if look.cased {
-                CassetteCase(album: album, size: size).equatable()
-            } else {
-                CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: false, side: "A", onShelf: true)
-                    .equatable()
-            }
-        } else if turnStyle == .jewelCase {
-            JewelCaseView(openness: flipped ? 1 : 0, album: album, size: size, reduceMotion: reduceMotion)
-        } else {
-            FlippableCover(angle: flipped ? 180 : 0, reduceMotion: reduceMotion) {
-                ArtworkView(album: album, pointSize: size, cornerRadius: 3)
-            } back: {
-                BackCoverView(album: album, size: size)
-            }
-            .frame(width: size, height: size)
-        }
+    /// The front (or back) of the case, sleeve or cassette. Compared by value so the
+    /// frames of a scroll, which only change shade and shadow, don't rebuild it.
+    private var sleeve: some View {
+        CoverSleeve(album: album, size: size, media: media, look: look, flipped: flipped,
+                    reduceMotion: reduceMotion, turnStyle: turnStyle)
+            .equatable()
     }
 
     var body: some View {
@@ -458,10 +444,10 @@ struct CoverItem: View {
                         .background(Color.black.opacity(0.001))
                         .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)
                 } else {
-                    if turnStyle == .flipWithDiscs && !album.discImages.isEmpty {
-                        DiscStack(album: album, size: size, out: flipped, reduceMotion: reduceMotion)
-                    } else if turnStyle == .flipWithSpinningDisc {
-                        DiscStack(album: album, size: size, out: flipped, reduceMotion: reduceMotion, spin: true)
+                    if turnStyle == .flipWithDiscs || turnStyle == .flipWithSpinningDisc {
+                        CoverDiscs(album: album, size: size, out: flipped, reduceMotion: reduceMotion,
+                                   spin: turnStyle == .flipWithSpinningDisc)
+                            .equatable()
                     }
                     sleeve
                         .overlay(Color.black.opacity((scheme == .dark ? 0.4 : 0.22) * shade).allowsHitTesting(false))
@@ -481,6 +467,67 @@ struct CoverItem: View {
                 .accessibilityHidden(true)
         }
         .frame(width: size)
+    }
+}
+
+/// What a cover shows on the shelf: the CD sleeve (or jewel case), the record jacket or
+/// the cassette. The same view draws the reflection.
+struct CoverSleeve: View, Equatable {
+    let album: Album
+    let size: CGFloat
+    let media: PhysicalMedia
+    let look: AnalogLook
+    let flipped: Bool
+    let reduceMotion: Bool
+    let turnStyle: CoverTurnStyle
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.size == rhs.size && lhs.media == rhs.media && lhs.flipped == rhs.flipped
+            && lhs.reduceMotion == rhs.reduceMotion && lhs.turnStyle == rhs.turnStyle
+            && lhs.look.finish == rhs.look.finish && lhs.look.cased == rhs.look.cased && lhs.look.shell == rhs.look.shell
+            && lhs.album == rhs.album
+    }
+
+    @ViewBuilder var body: some View {
+        if media == .vinyl {
+            VinylJacket(album: album, size: size, finish: look.finish).equatable()
+        } else if media == .cassette {
+            if look.cased {
+                CassetteCase(album: album, size: size).equatable()
+            } else {
+                CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: false, side: "A", onShelf: true)
+                    .equatable()
+            }
+        } else if turnStyle == .jewelCase {
+            JewelCaseView(openness: flipped ? 1 : 0, album: album, size: size, reduceMotion: reduceMotion)
+        } else {
+            FlippableCover(angle: flipped ? 180 : 0, reduceMotion: reduceMotion) {
+                ArtworkView(album: album, pointSize: size, cornerRadius: 3)
+            } back: {
+                BackCoverView(album: album, size: size)
+            }
+            .frame(width: size, height: size)
+        }
+    }
+}
+
+/// Disc art behind a CD sleeve, sliding out when the cover is turned over.
+struct CoverDiscs: View, Equatable {
+    let album: Album
+    let size: CGFloat
+    let out: Bool
+    let reduceMotion: Bool
+    let spin: Bool
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.size == rhs.size && lhs.out == rhs.out && lhs.reduceMotion == rhs.reduceMotion && lhs.spin == rhs.spin
+            && lhs.album == rhs.album
+    }
+
+    var body: some View {
+        if spin || !album.discImages.isEmpty {
+            DiscStack(album: album, size: size, out: out, reduceMotion: reduceMotion, spin: spin)
+        }
     }
 }
 
