@@ -170,8 +170,17 @@ struct SpineView: View {
     @Environment(\.themeAccent) private var themeAccent
     @Environment(\.colorScheme) private var scheme
     @State private var hover = false
+    @AppStorage(CoverLetteringMatcher.defaultsKey) private var coverLettering = false
 
     private var size: CGSize { SpineMetrics.size(for: media) }
+    /// A scanned spine from Find Artwork Online, for this media.
+    private var scan: AlbumImage? { album.spineImage(for: media) }
+    /// The cover's matched lettering, when Cover Lettering is on and it has been read.
+    private var letteringFont: Font? {
+        guard coverLettering, let lettering = album.lettering, lettering.artworkVersion == album.artworkVersion,
+              let font = lettering.title else { return nil }
+        return font.font(size: min(size.width * 0.52, 10.5))
+    }
 
     var body: some View {
         let base = ThemeRGB(hex: album.tintHex) ?? AlbumDetailPalette.fallback(album).background
@@ -181,22 +190,27 @@ struct SpineView: View {
         Button(action: onSelect) {
             ZStack(alignment: .top) {
                 Rectangle().fill(color.color)
+                if let scan {
+                    SpineScanView(image: scan, size: size)
+                }
                 finish
-                VStack(spacing: 4) {
-                    if album.hasArtwork && media != .vinyl {
-                        ArtworkView(album: album, pointSize: size.width, cornerRadius: 0)
-                            .frame(width: size.width - 4, height: size.width - 4)
-                            .padding(.top, 2)
+                if scan == nil {
+                    VStack(spacing: 4) {
+                        if album.hasArtwork && media != .vinyl {
+                            ArtworkView(album: album, pointSize: size.width, cornerRadius: 0)
+                                .frame(width: size.width - 4, height: size.width - 4)
+                                .padding(.top, 2)
+                        }
+                        Text(spineText)
+                            .font(letteringFont ?? .system(size: min(size.width * 0.52, 10.5), weight: .semibold,
+                                                           design: theme == .realistic ? .serif : .default))
+                            .foregroundStyle(ink.color.opacity(0.9))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .rotationEffect(.degrees(90))
+                            .frame(width: size.width, height: textLength, alignment: .center)
+                            .clipped()
                     }
-                    Text("\(album.artist)  \u{2014}  \(album.title)")
-                        .font(.system(size: min(size.width * 0.52, 10.5), weight: .semibold,
-                                      design: theme == .realistic ? .serif : .default))
-                        .foregroundStyle(ink.color.opacity(0.9))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .rotationEffect(.degrees(90))
-                        .frame(width: size.width, height: textLength, alignment: .center)
-                        .clipped()
                 }
                 if isPlayingAlbum {
                     NowPlayingBars(playing: player.isPlaying, color: accent, height: 9)
@@ -226,6 +240,12 @@ struct SpineView: View {
         .accessibilityAction(named: "Show Tracks") { onSelect() }
     }
 
+    private var spineText: String {
+        let text = "\(album.artist)  \u{2014}  \(album.title)"
+        guard coverLettering, album.lettering?.artworkVersion == album.artworkVersion, album.lettering?.title?.uppercase == true else { return text }
+        return text.uppercased()
+    }
+
     private var textLength: CGFloat {
         size.height - (album.hasArtwork && media != .vinyl ? size.width + 6 : 8)
     }
@@ -253,5 +273,23 @@ struct SpineView: View {
                 LinearGradient(colors: [Color.white.opacity(0.18), .clear], startPoint: .top, endPoint: .center)
             }
         }
+    }
+}
+
+
+/// A scanned spine filling the spine. Scans are usually upright; one scanned lying down
+/// (wider than tall) is turned to read top to bottom, as spines do.
+struct SpineScanView: View {
+    let image: AlbumImage
+    let size: CGSize
+
+    var body: some View {
+        let lying = image.pixelWidth > image.pixelHeight
+        AlbumImageView(image: image, pointSize: max(size.width, size.height), cornerRadius: 0, fill: true)
+            .frame(width: lying ? size.height : size.width, height: lying ? size.width : size.height)
+            .rotationEffect(.degrees(lying ? 90 : 0))
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .accessibilityHidden(true)
     }
 }

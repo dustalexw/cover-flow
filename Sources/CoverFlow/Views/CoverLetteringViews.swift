@@ -1,0 +1,253 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+/// The album's title and artist under the Cover Flow carousel. With Cover Lettering on,
+/// they're set in the fonts that match the cover's own lettering; an artist logo, when
+/// the album has one, stands in for the artist's name.
+struct AlbumCaptionTitles: View {
+    let album: Album
+    var titleSize: CGFloat = 26
+    var alignment: HorizontalAlignment = .center
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var state: AppState
+    @AppStorage(CoverLetteringMatcher.defaultsKey) private var coverLettering = false
+
+    /// The matched fonts, once they're for the current cover.
+    private var lettering: CoverLettering? {
+        guard coverLettering, let lettering = album.lettering, lettering.artworkVersion == album.artworkVersion else { return nil }
+        return lettering
+    }
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: 4) {
+            if let font = lettering?.title {
+                Text(font.text(album.title))
+                    .font(font.font(size: titleSize))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help("Cover Lettering: \(font.displayName), matched to “\(font.coverText)” on the cover")
+            } else {
+                Text(album.title)
+                    .font(Typography.albumTitle(titleSize))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            if let logo = album.shownArtistLogo {
+                ArtistLogoView(logo: logo, height: titleSize * 1.15, alignment: alignment)
+                    .accessibilityLabel(album.artist)
+                    .help("\(album.artist) logo. Right-click to show the name instead.")
+            } else if let font = lettering?.artist {
+                Text(font.text(album.artist))
+                    .font(font.font(size: 15))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .help("Cover Lettering: \(font.displayName)")
+            } else {
+                Text(album.artist)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .contextMenu { ArtistLogoMenuItems(album: album) }
+        .task(id: coverLettering ? album.artworkKey : "") {
+            if coverLettering { library.requestLettering(album.id) }
+        }
+    }
+}
+
+/// An artist logo (usually a transparent PNG), at a set height and never wider than a
+/// caption. A soft shadow keeps white logos readable on light backgrounds.
+struct ArtistLogoView: View {
+    let logo: AlbumImage
+    var height: CGFloat = 30
+    var alignment: HorizontalAlignment = .center
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let aspect = logo.pixelHeight > 0 ? CGFloat(logo.pixelWidth) / CGFloat(logo.pixelHeight) : 3
+        let width = min(320, height * aspect)
+        AlbumImageView(image: logo, pointSize: max(width, height), cornerRadius: 0)
+            .frame(width: width, height: min(height, width / max(aspect, 0.1)))
+            .shadow(color: .black.opacity(scheme == .light ? 0.55 : 0.25), radius: 1.5, y: 0.5)
+            .frame(height: height, alignment: Alignment(horizontal: alignment, vertical: .center))
+    }
+}
+
+/// Artist logo items for an album's menus.
+struct ArtistLogoMenuItems: View {
+    let album: Album
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        if album.artistLogo != nil {
+            if album.hidesArtistLogo == true {
+                Button("Show Artist Logo") { library.setArtistLogoHidden(forArtistOf: album.id, false) }
+            } else {
+                Button("Show Artist Name") { library.setArtistLogoHidden(forArtistOf: album.id, true) }
+            }
+        }
+        Button(album.artistLogo == nil ? "Use Artist Logo…" : "Change Artist Logo…") { state.artistLogoAlbum = IDRef(id: album.id) }
+    }
+}
+
+/// Picks a logo for an album's artist from TheAudioDB and fanart.tv (with a key), or a
+/// file. It replaces the artist's name on every album by that artist.
+struct ArtistLogoPicker: View {
+    let albumID: UUID
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(ExtraArtSettings.fanartKeyDefaultsKey) private var fanartKey = ""
+    @State private var artist = ""
+    @State private var candidates: [ArtistLogoCandidate] = []
+    @State private var previews: [URL: NSImage] = [:]
+    @State private var chosen: ArtistLogoCandidate?
+    @State private var file: (name: String, data: Data)?
+    @State private var searching = false
+    @State private var saving = false
+    @State private var importing = false
+    @State private var message: String?
+
+    private var album: Album? { library.album(albumID) }
+    private var albumCount: Int { library.albumIDs(byArtistOf: albumID).count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Artist Logo").font(Typography.albumTitle(22))
+                Spacer()
+                Button("Close") { dismiss() }
+            }
+            Text("A logo shown in place of the artist’s name under the covers\(albumCount > 1 ? ", on all \(albumCount) albums by this artist" : ""). Right-click the name or logo to switch between them.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                TextField("Artist", text: $artist).textFieldStyle(.roundedBorder).onSubmit { search() }
+                Button("Search") { search() }.disabled(searching || artist.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.75))
+                RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.9)).frame(maxWidth: .infinity).padding(.leading, 300)
+                if let image = shownImage {
+                    Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                        .padding(18)
+                } else if let current = album?.artistLogo, file == nil, chosen == nil {
+                    ArtistLogoView(logo: current, height: 90)
+                } else {
+                    Text(searching ? "Looking for logos…" : "No logo chosen").foregroundStyle(.secondary)
+                }
+            }
+            .frame(height: 140)
+            .accessibilityHidden(true)
+            if candidates.isEmpty && !searching {
+                Text(fanartKey.trimmingCharacters(in: .whitespaces).isEmpty
+                     ? "TheAudioDB has no logo for “\(artist)”. A free fanart.tv key (Settings › Back Covers & Disc Art) adds many more. You can also choose a file."
+                     : "No logo found for “\(artist)”. Check the spelling, or choose a file.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 10) {
+                    ForEach(candidates) { candidate in
+                        Button { chosen = candidate; file = nil } label: {
+                            VStack(spacing: 3) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.35))
+                                    if let image = previews[candidate.url] {
+                                        Image(nsImage: image).resizable().interpolation(.high).scaledToFit().padding(6)
+                                    } else { ProgressView().controlSize(.small) }
+                                }
+                                .frame(width: 150, height: 60)
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(chosen == candidate ? Color.accentColor : .clear, lineWidth: 3))
+                                Text(candidate.source.rawValue).font(.caption2.weight(chosen == candidate ? .semibold : .regular))
+                                Text(candidate.note).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .frame(width: 156)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(candidate.note) from \(candidate.source.rawValue)")
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .frame(height: candidates.isEmpty ? 0 : 104)
+            if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
+            HStack {
+                Button("Choose File…") { importing = true }
+                if album?.artistLogo != nil {
+                    Button("Remove Logo") { save(nil) }
+                }
+                Spacer()
+                if saving { ProgressView().controlSize(.small) }
+                Button("Cancel") { dismiss() }
+                Button("Use Logo") { use() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(saving || (chosen == nil && file == nil))
+            }
+            .disabled(saving)
+        }
+        .padding(24)
+        .frame(width: 620)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.image]) { result in
+            guard case .success(let url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url), data.count <= 20 * 1024 * 1024, NSImage(data: data) != nil else {
+                message = "That file isn’t an image Cover Flow can use."
+                return
+            }
+            file = (url.lastPathComponent, data); chosen = nil; message = nil
+        }
+        .task {
+            artist = album?.artist ?? ""
+            search()
+        }
+    }
+
+    private var shownImage: NSImage? {
+        if let file { return NSImage(data: file.data) }
+        if let chosen { return previews[chosen.url] }
+        return nil
+    }
+
+    private func search() {
+        let name = artist, key = fanartKey
+        searching = true; message = nil; candidates = []; chosen = nil
+        Task {
+            let found = await MusicLookupClient.shared.artistLogos(artist: name, fanartKey: key)
+            guard name == artist else { return }
+            searching = false
+            candidates = found
+            if album?.artistLogo == nil { chosen = found.first }
+            for candidate in found {
+                for url in [candidate.previewURL, candidate.url].compactMap({ $0 }) {
+                    if let data = try? await MusicLookupClient.shared.image(url), let image = NSImage(data: data) {
+                        previews[candidate.url] = image
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private func use() {
+        if let file { save(file.data); return }
+        guard let chosen else { return }
+        saving = true; message = nil
+        Task {
+            do { save(try await MusicLookupClient.shared.image(chosen.url)) }
+            catch { saving = false; message = "Couldn’t download that logo: \(error.localizedDescription)" }
+        }
+    }
+
+    private func save(_ data: Data?) {
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await library.replaceArtistLogo(forArtistOf: albumID, with: data)
+                dismiss()
+            } catch { message = error.localizedDescription }
+        }
+    }
+}

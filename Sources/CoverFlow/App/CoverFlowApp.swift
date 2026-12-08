@@ -24,6 +24,8 @@ final class AppState: ObservableObject {
     @Published var detailAlbum: IDRef?
     @Published var editAlbum: IDRef?
     @Published var appearanceAlbum: IDRef?
+    /// The album whose artist logo is being chosen.
+    @Published var artistLogoAlbum: IDRef?
     @Published var showQueue: Bool {
         didSet { UserDefaults.standard.set(showQueue, forKey: "showQueue") }
     }
@@ -196,6 +198,7 @@ struct AppCommands: Commands {
     @ObservedObject var albumView: AlbumViewController
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
     @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
+    @AppStorage(CoverLetteringMatcher.defaultsKey) private var coverLettering = false
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -262,6 +265,8 @@ struct AppCommands: Commands {
                     .pickerStyle(.inline)
                     .labelsHidden()
             }
+            Toggle("Cover Lettering", isOn: $coverLettering)
+                .keyboardShortcut("k", modifiers: [.command, .shift])
             Divider()
         }
 

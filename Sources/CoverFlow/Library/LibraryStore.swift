@@ -77,6 +77,8 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var importProgress: ImportProgress?
     @Published var lastReport: ImportReport?
     @Published var notice: String?
+    /// Albums whose cover lettering is being matched.
+    private var letteringWork: Set<UUID> = []
     @Published var artworkWriteReport: ArtworkWriteReport?
     private var artworkReplacements = Set<UUID>()
     @Published private(set) var isGeneratingDemo = false
@@ -925,6 +927,89 @@ final class LibraryStore: ObservableObject {
         return saved.count
     }
 
+    /// Saves a spine scan for the album (format `.cd`) or one of its editions, replacing
+    /// the one it had; nil data removes it.
+    func replaceSpineImage(_ id: UUID, format: PhysicalMedia, with data: Data?) async throws {
+        guard album(id) != nil else { throw MusicLookupError.itemRemoved }
+        let store = artwork
+        var saved: AlbumImage?
+        if let data {
+            saved = try await Task.detached(priority: .userInitiated) {
+                try store.saveExtra(data: data, albumID: id, kind: .spine, format: format)
+            }.value
+        }
+        guard let i = albumIndex[id] else { if let saved { store.removeExtras([saved]) }; return }
+        let old = (albums[i].spineImages ?? []).filter { $0.format == format }
+        let rest = (albums[i].spineImages ?? []).filter { $0.format != format } + (saved.map { [$0] } ?? [])
+        albums[i].spineImages = rest.isEmpty ? nil : rest
+        store.removeExtras(old)
+        scheduleSave()
+    }
+
+    /// Albums by the same artist (names compared without case or punctuation).
+    func albumIDs(byArtistOf id: UUID) -> [UUID] {
+        guard let artist = album(id)?.artist else { return [] }
+        let key = CoverLetteringText.comparable(artist)
+        guard !key.isEmpty else { return [id] }
+        return albums.filter { CoverLetteringText.comparable($0.artist) == key }.map(\.id)
+    }
+
+    /// Saves an artist logo for every album by that artist and shows it in place of the
+    /// name; nil data removes it.
+    func replaceArtistLogo(forArtistOf id: UUID, with data: Data?) async throws {
+        let ids = albumIDs(byArtistOf: id)
+        guard !ids.isEmpty else { throw MusicLookupError.itemRemoved }
+        let store = artwork
+        var saved: [UUID: AlbumImage] = [:]
+        if let data {
+            saved = try await Task.detached(priority: .userInitiated) { () throws -> [UUID: AlbumImage] in
+                var result: [UUID: AlbumImage] = [:]
+                for albumID in ids { result[albumID] = try store.saveExtra(data: data, albumID: albumID, kind: .logo) }
+                return result
+            }.value
+        }
+        var unused = Array(saved.values)
+        for albumID in ids {
+            guard let i = albumIndex[albumID] else { continue }
+            if let old = albums[i].artistLogo { store.removeExtras([old]) }
+            albums[i].artistLogo = saved[albumID]
+            albums[i].hidesArtistLogo = nil
+            unused.removeAll { $0.file == saved[albumID]?.file }
+        }
+        store.removeExtras(unused)
+        scheduleSave()
+    }
+
+    /// Shows the artist's name instead of their logo (or the logo again), for every
+    /// album by that artist.
+    func setArtistLogoHidden(forArtistOf id: UUID, _ hidden: Bool) {
+        for albumID in albumIDs(byArtistOf: id) {
+            guard let i = albumIndex[albumID], albums[i].artistLogo != nil else { continue }
+            albums[i].hidesArtistLogo = hidden ? true : nil
+        }
+        scheduleSave()
+    }
+
+    // MARK: Cover Lettering
+
+    /// Reads the album's front cover and matches its lettering to a font, once per cover.
+    func requestLettering(_ id: UUID) {
+        guard let album = album(id), let file = album.artworkFile,
+              album.lettering?.artworkVersion != album.artworkVersion,
+              !letteringWork.contains(id) else { return }
+        letteringWork.insert(id)
+        let url = artwork.fileURL(file), title = album.title, artist = album.artist, version = album.artworkVersion
+        Task {
+            let result = await Task.detached(priority: .utility) {
+                CoverLetteringMatcher.match(imageURL: url, title: title, artist: artist, artworkVersion: version)
+            }.value
+            letteringWork.remove(id)
+            guard let i = albumIndex[id], albums[i].artworkVersion == version else { return }
+            albums[i].lettering = result
+            scheduleSave()
+        }
+    }
+
     /// Removes an edition's artwork (or, with nil, every edition's).
     func removeFormatImages(_ id: UUID, format: PhysicalMedia?, kinds: Set<AlbumImageKind>? = nil) {
         guard let i = albumIndex[id], let images = albums[i].formatImages else { return }
@@ -982,6 +1067,8 @@ final class LibraryStore: ObservableObject {
                 artwork.remove(file: albums[index].artworkFile)
                 artwork.removeExtras(albums[index].extraImages ?? [])
                 artwork.removeExtras(albums[index].formatImages ?? [])
+                artwork.removeExtras(albums[index].spineImages ?? [])
+                artwork.removeExtras(albums[index].artistLogo.map { [$0] } ?? [])
             }
         }
         albums.removeAll { affectedAlbums.contains($0.id) && $0.trackIDs.isEmpty }
@@ -999,6 +1086,8 @@ final class LibraryStore: ObservableObject {
             artwork.remove(file: album.artworkFile)
             artwork.removeExtras(album.extraImages ?? [])
             artwork.removeExtras(album.formatImages ?? [])
+            artwork.removeExtras(album.spineImages ?? [])
+            artwork.removeExtras(album.artistLogo.map { [$0] } ?? [])
             for t in album.trackIDs {
                 if deleteDemoAudio, let track = tracks[t], track.isDemo { try? FileManager.default.removeItem(at: track.fileURL) }
                 tracks[t] = nil

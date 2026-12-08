@@ -467,12 +467,13 @@ actor MusicLookupClient {
 
 /// Which artwork an image is for.
 enum ArtworkKind: String, CaseIterable, Identifiable, Sendable {
-    case front, back, disc, booklet
+    case front, back, spine, disc, booklet
     var id: String { rawValue }
     var label: String {
         switch self {
         case .front: return "Front Cover"
         case .back: return "Back Cover"
+        case .spine: return "Spine"
         case .disc: return "Disc Art"
         case .booklet: return "Booklet"
         }
@@ -482,6 +483,7 @@ enum ArtworkKind: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .front: return .front
         case .back: return .back
+        case .spine: return .spine
         case .disc: return .disc
         case .booklet: return .booklet
         }
@@ -490,6 +492,7 @@ enum ArtworkKind: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .front: return nil
         case .back: return .back
+        case .spine: return .spine
         case .disc: return .disc
         case .booklet: return .booklet
         }
@@ -616,7 +619,7 @@ extension MusicLookupClient {
 
     /// The default picks: the first front; a back scan, else any back; disc art as in
     /// mergeExtras (cut-outs unless the archive has scans of more discs), one per disc.
-    nonisolated static func defaultChoices(_ candidates: [ArtCandidate]) -> (front: ArtCandidate?, back: ArtCandidate?, discs: [Int: ArtCandidate]) {
+    nonisolated static func defaultChoices(_ candidates: [ArtCandidate]) -> (front: ArtCandidate?, back: ArtCandidate?, discs: [Int: ArtCandidate], spine: ArtCandidate?) {
         let front = candidates.first { $0.kind == .front }
         // Discogs doesn't label its other photos, so they're never picked for you.
         let back = candidates.first { $0.kind == .back && $0.source == .coverArtArchive } ?? candidates.first { $0.kind == .back && $0.source != .discogs }
@@ -629,7 +632,9 @@ extension MusicLookupClient {
         let scans = perDisc(discs.filter { $0.source == .coverArtArchive })
         let fanart = perDisc(discs.filter { $0.source == .fanartTV })
         let cutOuts = fanart.isEmpty ? perDisc(discs.filter { $0.source == .theAudioDB }) : fanart
-        return (front, back, !cutOuts.isEmpty && cutOuts.count >= scans.count ? cutOuts : scans)
+        // Spines are scans (the archive) or TheAudioDB's; the first is the chosen release's.
+        let spine = candidates.first { $0.kind == .spine }
+        return (front, back, !cutOuts.isEmpty && cutOuts.count >= scans.count ? cutOuts : scans, spine)
     }
 
     nonisolated static func releaseID(inIndex data: Data) -> String? {
@@ -658,7 +663,7 @@ extension MusicLookupClient {
         }
     }
 
-    /// Front, back, disc ("Medium") and booklet images of a Cover Art Archive index.
+    /// Front, back, spine, disc ("Medium") and booklet images of a Cover Art Archive index.
     nonisolated static func parseCoverCandidates(_ data: Data, note: String) throws -> [ArtCandidate] {
         struct Index: Decodable { let images: [Image] }
         struct Image: Decodable {
@@ -688,6 +693,8 @@ extension MusicLookupClient {
                 result.append(ArtCandidate(kind: .front, disc: nil, url: url, previewURL: preview, source: .coverArtArchive, note: label))
             } else if types.contains("back") || image.back == true {
                 result.append(ArtCandidate(kind: .back, disc: nil, url: url, previewURL: preview, source: .coverArtArchive, note: label))
+            } else if types.contains("spine") {
+                result.append(ArtCandidate(kind: .spine, disc: nil, url: url, previewURL: preview, source: .coverArtArchive, note: label))
             } else if types.contains("booklet") {
                 // Booklet scans are listed in page order.
                 page += 1
@@ -701,7 +708,7 @@ extension MusicLookupClient {
         return result
     }
 
-    /// TheAudioDB album: front (HQ first), back and cut-out CD art.
+    /// TheAudioDB album: front (HQ first), back, spine and cut-out CD art.
     nonisolated static func parseAudioDBCandidates(_ data: Data) throws -> [ArtCandidate] {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw MusicLookupError.invalidResponse }
         guard let album = (object["album"] as? [[String: Any]])?.first else { return [] }
@@ -715,6 +722,7 @@ extension MusicLookupClient {
         add("strAlbumThumbHQ", .front, "High quality")
         add("strAlbumThumb", .front)
         add("strAlbumBack", .back)
+        add("strAlbumSpine", .spine)
         add("strAlbumCDart", .disc)
         return result
     }
@@ -915,5 +923,100 @@ extension MusicLookupClient {
             }
         }
         return result
+    }
+}
+
+// MARK: - Artist logos
+
+/// An artist logo Cover Flow can show in place of the artist's name.
+struct ArtistLogoCandidate: Identifiable, Sendable, Equatable {
+    var id: URL { url }
+    let url: URL
+    let previewURL: URL?
+    let source: ArtSource
+    /// "HD logo · 12 likes"…
+    var note: String = ""
+}
+
+extension MusicLookupClient {
+    /// Transparent artist logos: TheAudioDB's, then fanart.tv's (with a personal key),
+    /// HD ones and the most liked first.
+    func artistLogos(artist: String, fanartKey: String? = nil) async -> [ArtistLogoCandidate] {
+        let name = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, var parts = URLComponents(string: "https://www.theaudiodb.com/api/v1/json/\(Self.audioDBKey)/search.php") else { return [] }
+        parts.queryItems = [URLQueryItem(name: "s", value: name)]
+        var result: [ArtistLogoCandidate] = []
+        var artistID: String?
+        if let url = parts.url, let data = try? await fetch(url, limit: 1024 * 1024),
+           let found = try? Self.parseAudioDBArtistLogos(data, artist: name) {
+            result += found.logos
+            artistID = found.musicBrainzID
+        }
+        if let key = fanartKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            if artistID == nil { artistID = await musicBrainzArtistID(name) }
+            if let artistID, var fanart = URLComponents(string: "https://webservice.fanart.tv/v3/music/\(artistID)") {
+                fanart.queryItems = [URLQueryItem(name: "api_key", value: key)]
+                if let url = fanart.url, let data = try? await fetch(url, limit: 2 * 1024 * 1024) {
+                    result += (try? Self.parseFanartArtistLogos(data)) ?? []
+                }
+            }
+        }
+        var seen = Set<URL>()
+        return result.filter { seen.insert($0.url).inserted }
+    }
+
+    /// The MusicBrainz id of the artist whose name matches best (score 90 or more).
+    func musicBrainzArtistID(_ name: String) async -> String? {
+        guard var parts = URLComponents(string: "https://musicbrainz.org/ws/2/artist") else { return nil }
+        parts.queryItems = [URLQueryItem(name: "query", value: "artist:\"\(name.replacingOccurrences(of: "\"", with: ""))\""),
+                            URLQueryItem(name: "fmt", value: "json"), URLQueryItem(name: "limit", value: "3")]
+        guard let url = parts.url, let data = try? await fetch(url, limit: 1024 * 1024) else { return nil }
+        struct Search: Decodable { let artists: [Artist] }
+        struct Artist: Decodable { let id: String; let score: Int? }
+        guard let first = (try? JSONDecoder().decode(Search.self, from: data))?.artists.first, (first.score ?? 0) >= 90 else { return nil }
+        return first.id.lowercased()
+    }
+
+    /// TheAudioDB artist search: the logo of the artist whose name matches, and their
+    /// MusicBrainz id (for fanart.tv).
+    nonisolated static func parseAudioDBArtistLogos(_ data: Data, artist: String) throws -> (logos: [ArtistLogoCandidate], musicBrainzID: String?) {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw MusicLookupError.invalidResponse }
+        let artists = object["artists"] as? [[String: Any]] ?? []
+        let wanted = CoverLetteringText.comparable(artist)
+        let match = artists.first { CoverLetteringText.comparable($0["strArtist"] as? String ?? "") == wanted } ?? artists.first
+        guard let match else { return ([], nil) }
+        var logos: [ArtistLogoCandidate] = []
+        if let url = safeURL(match["strArtistLogo"] as? String) {
+            logos.append(ArtistLogoCandidate(url: url, previewURL: URL(string: url.absoluteString + "/small"), source: .theAudioDB, note: "Logo"))
+        }
+        let id = (match["strMusicBrainzID"] as? String).flatMap { UUID(uuidString: $0) }?.uuidString.lowercased()
+        return (logos, id)
+    }
+
+    /// fanart.tv artist: HD logos, then standard ones, each most liked first.
+    nonisolated static func parseFanartArtistLogos(_ data: Data) throws -> [ArtistLogoCandidate] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw MusicLookupError.invalidResponse }
+        func int(_ value: Any?) -> Int { (value as? Int) ?? (value as? String).flatMap { Int($0) } ?? 0 }
+        func items(_ field: String, _ label: String) -> [ArtistLogoCandidate] {
+            (object[field] as? [[String: Any]] ?? [])
+                .compactMap { item -> (Int, ArtistLogoCandidate)? in
+                    guard let url = safeURL(item["url"] as? String) else { return nil }
+                    let likes = int(item["likes"])
+                    let preview = URL(string: url.absoluteString.replacingOccurrences(of: "/fanart/", with: "/preview/"))
+                    return (likes, ArtistLogoCandidate(url: url, previewURL: preview, source: .fanartTV,
+                                                       note: "\(label) · \(likes == 1 ? "1 like" : "\(likes) likes")"))
+                }
+                .sorted { $0.0 > $1.0 }
+                .map { $0.1 }
+        }
+        return items("hdmusiclogo", "HD logo") + items("musiclogo", "Logo")
+    }
+}
+
+/// Text comparison shared by Cover Lettering and the artist-logo lookup.
+enum CoverLetteringText {
+    /// Letters and digits only, lowercased, so "The Man Don't…" and "THE MAN DON’T…" match.
+    static func comparable(_ text: String) -> String {
+        String(text.lowercased().filter { $0.isLetter || $0.isNumber })
     }
 }

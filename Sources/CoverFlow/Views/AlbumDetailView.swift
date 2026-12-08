@@ -28,7 +28,7 @@ struct AlbumDetailView: View {
                 .frame(width: 420, height: 200)
             }
         }
-        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
+        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.artistLogoAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
                                      onDismiss: { dismiss() }, onTogglePlayback: { player.togglePlayPause() }))
         .sheet(item: $state.editAlbum) { ref in
             AlbumEditView(albumID: ref.id).environmentObject(library)
@@ -38,6 +38,9 @@ struct AlbumDetailView: View {
         }
         .sheet(item: $state.appearanceAlbum) { ref in
             AlbumAppearanceView(albumID: ref.id).environmentObject(library)
+        }
+        .sheet(item: $state.artistLogoAlbum) { ref in
+            ArtistLogoPicker(albumID: ref.id).environmentObject(library)
         }
         .sheet(isPresented: $downloadArtwork) {
             if let album = library.album(albumID) {
@@ -49,6 +52,7 @@ struct AlbumDetailView: View {
                                         switch kind {
                                         case .front: file = album.artworkFile
                                         case .back: file = album.backImage?.file
+                                        case .spine: file = album.spineImage(for: .cd)?.file
                                         case .disc: file = album.discImages.first { ($0.disc ?? 1) == (disc ?? 1) }?.file
                                         case .booklet: file = album.bookletPages.first { ($0.disc ?? 1) == (disc ?? 1) }?.file
                                         }
@@ -67,6 +71,10 @@ struct AlbumDetailView: View {
                     if !images.isEmpty { _ = await library.replaceFormatImages(albumID, format: format, with: images.map { ($0.kind, $0.data) }) }
                 }, currentEditionImage: { format, kind in
                     library.album(albumID)?.formatImage(format, kind).map { library.artwork.fileURL($0.file) }
+                }, onUseSpine: { format, data in
+                    try await library.replaceSpineImage(albumID, format: format, with: data)
+                }, currentSpineImage: { format in
+                    library.album(albumID)?.spineImage(for: format).map { library.artwork.fileURL($0.file) }
                 })
             }
         }
@@ -520,6 +528,7 @@ private struct AlbumMoreMenu: View, Equatable {
             Divider()
             Button("Edit Album Info…") { state.editAlbum = IDRef(id: album.id) }
             Button("Colors & Scene…") { state.appearanceAlbum = IDRef(id: album.id) }
+            ArtistLogoMenuItems(album: album)
             Button("Find Artwork Online…") {
                 // Opens on the edition the album is shown as; CD, vinyl and cassette are tabs.
                 downloadFormat = AnalogSettings.load().media(for: album)
@@ -527,6 +536,7 @@ private struct AlbumMoreMenu: View, Equatable {
             }
             if !album.isDemo {
                 Button("Find Back Cover & Disc Art Online…") { downloadFormat = .cd; downloadKind = library.album(album.id)?.backImage == nil ? .back : .disc; downloadArtwork = true }
+                Button("Find Spine Online…") { downloadFormat = AnalogSettings.load().media(for: album); downloadKind = .spine; downloadArtwork = true }
                 Button("Fill In Missing Back & Disc Art Automatically") { library.findExtraArt([album.id]) }
                     .disabled(library.importProgress != nil)
             }

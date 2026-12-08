@@ -200,6 +200,7 @@ struct AlbumContextMenu: View {
         Button("Colors & Scene…") { state.appearanceAlbum = IDRef(id: album.id) }
         if selectionAlbums.count <= 1 {
             CustomArtworkMenu(album: album)
+            ArtistLogoMenuItems(album: album)
         }
         if selectionAlbums.contains(where: { !$0.isDemo }) {
             Button("Fill In Missing Back & Disc Art Automatically") {

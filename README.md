@@ -583,6 +583,33 @@ Hover pulls a spine forward, click shows its tracks, Shift- and Command-click se
 move along the shelf, and the playing album is marked. The Cover Flow theme dresses the
 shelves too, so Realistic gives you walnut shelves and Sleek glossy black ones.
 
+### Real spines
+
+**Find Artwork Online** has a **Spine** tab: spine scans from the Cover Art Archive (the
+chosen release and other editions) and TheAudioDB. Pick one and the Spines view shows the
+real printed spine instead of a drawn one. Vinyl and cassette editions keep spines of their
+own (switch the edition at the top of the window), and the album panel's … menu has
+**Find Spine Online…** to open straight on that tab.
+
+## Cover Lettering
+
+Turn on **View › Cover Lettering** (⇧⌘K, or Settings › Appearance) and the title and artist
+under the Cover Flow carousel are set in the type of the album's own cover. Cover Flow reads
+the cover's text, finds the title and artist on it, and compares the shape of that lettering
+with the same words set in about a hundred fonts that ship with macOS (grotesques,
+geometrics, condensed display faces, Didone and slab serifs, typewriters, scripts), keeping
+the closest. Capitals on the cover stay capitals. Hover the title to see which font was
+matched and from what. Covers without readable lettering keep the usual serif; each cover is
+read once, and again only when its artwork changes. Spines use the same font.
+
+### Artist logos
+
+Right-click the artist's name under the carousel (or use an album's context or … menu) and
+choose **Use Artist Logo…** to swap the name for the artist's logo, from TheAudioDB and, with a
+free fanart.tv key, fanart.tv's HD logos, or from a file. The logo is used on every album by
+that artist. **Show Artist Name** switches back on demand and **Show Artist Logo** brings it
+back; the logo is kept until you remove it.
+
 ## Immersive artwork scenes
 
 In **Album View → Immersive**, artwork now extends across the viewing area.
