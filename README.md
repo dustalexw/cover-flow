@@ -561,7 +561,8 @@ every album is a spine standing on a shelf, in the current sort order. CDs show 
 spines with a sliver of the cover at the top; albums shown as vinyl or cassettes (from the
 toolbar's media choice or the album's own) get thin record-jacket or tape-case spines.
 Hover pulls a spine forward, click shows its tracks, Shift- and Command-click select, ←/→
-move along the shelf, and the playing album is marked. The Cover Flow theme dresses the
+move along the shelf, and the playing album is marked. Resize the spines with the slider in the corner, a pinch, or
+⌘+ / ⌘− (⌘0 resets); the size is remembered. The Cover Flow theme dresses the
 shelves too, so Realistic gives you walnut shelves and Sleek glossy black ones.
 
 ## Immersive artwork scenes
