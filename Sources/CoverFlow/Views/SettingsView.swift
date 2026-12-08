@@ -28,6 +28,7 @@ struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var albumView: AlbumViewController
+    @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
     @EnvironmentObject private var media: MediaLibrarySettings
     @State private var confirmClear = false
     @State private var confirmOrganize = false
@@ -44,6 +45,9 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Text("Dark lets covers stand out most. The background takes a quiet tint from the album you’re browsing.")
+                    .font(.caption).foregroundStyle(.secondary)
+                CoverFlowThemePicker(theme: $coverFlowTheme)
+                Text(coverFlowTheme.summary + " Applies in Cover Flow; press T there to step through themes.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
