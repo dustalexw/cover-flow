@@ -119,8 +119,14 @@ actor FluxSceneOutpainter {
 
     /// A short scene description from the album's details and the cover's colors.
     /// FLUX also sees the cover itself, so the prompt mostly sets the rules.
-    static func prompt(for album: Album, colors: [String]) -> String {
+    /// With `custom`, the person's description leads and the same rules follow.
+    static func prompt(for album: Album, colors: [String], custom: String? = nil) -> String {
         let palette = colors.isEmpty ? "" : " Palette of \(colors.joined(separator: ", "))."
+        if let custom {
+            return "\(custom) A wide panoramic scene that continues the album cover artwork in the center past its "
+                + "edges, with the same film grain, color grade, exposure and photographic texture.\(palette) "
+                + "One seamless, coherent image. No text, no letters, no logos, no borders, no frames."
+        }
         return "Wide panoramic continuation of the album cover artwork for \"\(album.title)\" by \(album.artist). "
             + "The scene in the center continues naturally beyond its edges on every side: the same place, horizon, "
             + "perspective, lighting, weather and time of day, with the same film grain, color grade, exposure and "

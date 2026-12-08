@@ -269,4 +269,34 @@ final class ImmersiveSceneTests: XCTestCase {
         let duller = CoverBlendMatch.measure(scene: try scene(cover: [230, 40, 40], around: [120, 120, 120]), cover: cover)
         XCTAssertEqual(duller.saturation, 0.55, accuracy: 0.01)
     }
+
+    func testRetryAndSceneDescriptionGiveFreshPaintedScenes() throws {
+        var album = record()
+        let layout = ImmersiveSceneLayout(size: CGSize(width: 256, height: 144), cover: CGRect(x: 80, y: 24, width: 96, height: 96))
+        let first = AlbumSceneStore.paintedKey(for: album, layout: layout)
+        let firstStreamed = AlbumSceneStore.immersiveKey(for: album, layout: layout)
+        album.appearance = AlbumAppearance(immersiveVariation: 1)
+        XCTAssertNotEqual(AlbumSceneStore.paintedKey(for: album, layout: layout), first)
+        XCTAssertNotEqual(AlbumSceneStore.immersiveKey(for: album, layout: layout), firstStreamed)
+        let retried = AlbumSceneStore.paintedKey(for: album, layout: layout)
+        album.appearance?.scenePrompt = "  a foggy pine forest at dawn  "
+        XCTAssertEqual(album.panelAppearance.customScenePrompt, "a foggy pine forest at dawn")
+        XCTAssertNotEqual(AlbumSceneStore.paintedKey(for: album, layout: layout), retried)
+        album.appearance?.scenePrompt = "   "
+        XCTAssertNil(album.panelAppearance.customScenePrompt)
+        XCTAssertEqual(AlbumSceneStore.paintedKey(for: album, layout: layout), retried)
+        // Panel paintings depend on the variation and description too.
+        XCTAssertNotEqual(AlbumSceneStore.paintedPanelKey(for: album, variation: 0, prompt: nil),
+                          AlbumSceneStore.paintedPanelKey(for: album, variation: 1, prompt: nil))
+        XCTAssertNotEqual(AlbumSceneStore.paintedPanelKey(for: album, variation: 0, prompt: nil),
+                          AlbumSceneStore.paintedPanelKey(for: album, variation: 0, prompt: "dunes"))
+        // The description leads the FLUX prompt; the automatic prompt keeps people out.
+        XCTAssertTrue(FluxSceneOutpainter.prompt(for: album, colors: ["blue"], custom: "dunes").hasPrefix("dunes"))
+        XCTAssertTrue(FluxSceneOutpainter.prompt(for: album, colors: []).contains("no new people"))
+        // Settings saved before these fields existed still decode.
+        let old = try JSONDecoder().decode(AlbumAppearance.self, from: Data(#"{"sceneEnabled":true,"sceneStrength":0.5,"sceneVariation":2}"#.utf8))
+        XCTAssertFalse(old.paintsWithFlux); XCTAssertNil(old.immersiveVariation); XCTAssertNil(old.customScenePrompt)
+        var painting = old; painting.paintsScene = true
+        XCTAssertNotEqual(painting.key, old.key)
+    }
 }

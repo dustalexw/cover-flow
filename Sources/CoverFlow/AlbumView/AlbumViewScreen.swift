@@ -532,9 +532,25 @@ private struct ImmersiveSceneStyleMenu: View {
     private var album: Album? { player.currentAlbum }
     private var selected: SceneRefinementStyle { album?.panelAppearance.immersiveStyle ?? .extend }
     @AppStorage(FluxSceneOutpainter.enabledKey) private var paintWithFlux = false
+    @State private var describing = false
 
     var body: some View {
         Menu {
+            Button("Retry Scene") {
+                guard let album else { return }
+                var appearance = album.panelAppearance
+                appearance.immersiveVariation = (appearance.immersiveVariation ?? 0) &+ 1
+                library.updateAppearance(album.id, appearance: appearance)
+                controller.immersiveScenes = true
+            }
+            .help("Makes a fresh scene for this album. Painted and refined scenes are made again.")
+            if FluxSceneOutpainter.isSupported {
+                Button(album?.panelAppearance.customScenePrompt == nil ? "Describe Scene…" : "Edit Scene Description…") {
+                    describing = true
+                }
+                .help("Tell FLUX.2 what should surround the cover.")
+            }
+            Divider()
             Toggle("Blend Cover into Scene", isOn: $controller.blendCover)
                 .help("Dissolves the cover’s edges into the scene and keeps the cover no brighter than its surroundings.")
             if FluxSceneOutpainter.isSupported {
@@ -570,7 +586,54 @@ private struct ImmersiveSceneStyleMenu: View {
         .help(AlbumSceneRefiner.isAvailable
               ? "Choose an immersive scene style for this album. First preparation takes about 10–40 seconds, then it is saved."
               : AlbumSceneRefiner.unavailableReason)
+        .sheet(isPresented: $describing) {
+            if let album {
+                SceneDescriptionSheet(album: album) { text in
+                    var appearance = album.panelAppearance
+                    appearance.scenePrompt = text
+                    library.updateAppearance(album.id, appearance: appearance)
+                    // FLUX paints from the description, so make sure it's on.
+                    if FluxSceneOutpainter.isSupported { paintWithFlux = true }
+                    controller.immersiveScenes = true
+                }
+            }
+        }
         .accessibilityLabel("Immersive scene style")
         .accessibilityValue(selected.label)
+    }
+}
+
+/// Edits the description FLUX.2 paints an album's scenes from. Empty means automatic.
+private struct SceneDescriptionSheet: View {
+    let album: Album
+    let save: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Scene Description").font(.headline)
+            Text("Describe what should surround the cover of “\(album.title)”, for example “a foggy pine forest at dawn” or “the same city at night, seen from higher up”. FLUX.2 keeps the cover’s grain and colors. Leave it empty for an automatic scene.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Automatic, from the cover", text: $text, axis: .vertical)
+                .lineLimit(3...6)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Button("Use Automatic") { save(nil); dismiss() }
+                    .disabled(album.panelAppearance.customScenePrompt == nil)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Paint Scene") {
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    save(trimmed.isEmpty ? nil : trimmed)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onAppear { text = album.panelAppearance.scenePrompt ?? "" }
     }
 }

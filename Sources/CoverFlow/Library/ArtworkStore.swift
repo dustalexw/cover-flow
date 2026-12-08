@@ -14,6 +14,8 @@ struct AlbumPanelStyle: @unchecked Sendable {
     let scene: CGImage?
     /// Why a requested Stable Diffusion refinement isn't showing; nil when it is (or wasn't requested).
     var refinementNote: String? = nil
+    /// Whether the scene was painted with FLUX.2.
+    var painted = false
 }
 
 enum ArtworkError: LocalizedError {
@@ -173,7 +175,11 @@ final class ArtworkStore: @unchecked Sendable {
     // MARK: Colour
 
     @MainActor
-    func albumPanelStyle(_ album: Album, appearance: AlbumAppearance? = nil) async -> AlbumPanelStyle {
+    /// With FLUX painting on, `waitForPainting` waits for the painted scene (the
+    /// Colors & Scene preview); otherwise painting runs in the background and the
+    /// regular scene is shown until it is saved.
+    func albumPanelStyle(_ album: Album, appearance: AlbumAppearance? = nil,
+                         waitForPainting: Bool = false) async -> AlbumPanelStyle {
         let settings = appearance ?? album.panelAppearance
         let metadata = album.hasArtwork ? "" : "\(album.title)|\(album.artist)|\(album.tintHex ?? "")"
         let key = "\(album.artworkKey)|\(metadata)|\(settings.key)" as NSString
@@ -182,20 +188,42 @@ final class ArtworkStore: @unchecked Sendable {
         let colors = automatic.customized(settings)
         var scene: CGImage?
         var note: String?
-        if settings.sceneEnabled, settings.strength > 0,
-           let source = await scenes.scene(for: album, variation: settings.sceneVariation,
-                                          refinement: settings.requestedRefinement) {
-            note = await scenes.refinementFailure(for: album, variation: settings.sceneVariation,
-                                                  refinement: settings.requestedRefinement)
-            // A successful refinement may be shown more strongly so its detail reads.
-            let emphasis = note == nil ? settings.requestedRefinement?.emphasis ?? 1 : 1
-            scene = await Task.detached(priority: .userInitiated) {
-                AlbumSceneRenderer.render(source, colors: colors, strength: settings.strength, emphasis: emphasis)
-            }.value
+        var painted = false
+        var complete = true
+        if settings.sceneEnabled, settings.strength > 0 {
+            var source: CGImage?
+            var emphasis = 1.0
+            if settings.paintsWithFlux, FluxSceneOutpainter.isSupported, album.hasArtwork {
+                if let image = await scenes.paintedPanelScene(for: album, variation: settings.sceneVariation,
+                                                              prompt: settings.customScenePrompt,
+                                                              wait: waitForPainting) {
+                    source = image; painted = true
+                    emphasis = SceneRefinementStyle.extend.emphasis
+                } else {
+                    // Don't cache the stand-in, so the painted scene shows once it's saved.
+                    complete = false
+                }
+            }
+            if source == nil, let regular = await scenes.scene(for: album, variation: settings.sceneVariation,
+                                                               refinement: settings.requestedRefinement) {
+                note = await scenes.refinementFailure(for: album, variation: settings.sceneVariation,
+                                                      refinement: settings.requestedRefinement)
+                // A successful refinement may be shown more strongly so its detail reads.
+                emphasis = note == nil ? settings.requestedRefinement?.emphasis ?? 1 : 1
+                source = regular
+            }
+            if let source {
+                let strength = settings.strength, shown = emphasis
+                scene = await Task.detached(priority: .userInitiated) {
+                    AlbumSceneRenderer.render(source, colors: colors, strength: strength, emphasis: shown)
+                }.value
+            }
         }
-        let style = AlbumPanelStyle(colors: colors, scene: scene, refinementNote: note)
-        panelStyleCache.setObject(PanelStyleBox(style), forKey: key,
-                                  cost: (scene?.width ?? 0) * (scene?.height ?? 0) * 4 + 128)
+        let style = AlbumPanelStyle(colors: colors, scene: scene, refinementNote: note, painted: painted)
+        if complete {
+            panelStyleCache.setObject(PanelStyleBox(style), forKey: key,
+                                      cost: (scene?.width ?? 0) * (scene?.height ?? 0) * 4 + 128)
+        }
         return style
     }
 
