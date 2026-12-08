@@ -21,7 +21,11 @@ struct AlbumCaptionTitles: View {
 
     var body: some View {
         VStack(alignment: alignment, spacing: 4) {
-            if let font = lettering?.title {
+            if let logo = album.shownAlbumLogo {
+                ArtistLogoView(logo: logo, height: titleSize * 1.6, alignment: alignment)
+                    .accessibilityLabel(album.title)
+                    .help("\(album.title) logo. Right-click to show the title instead.")
+            } else if let font = lettering?.title {
                 Text(font.text(album.title))
                     .font(font.font(size: titleSize))
                     .lineLimit(1)
@@ -75,13 +79,21 @@ struct ArtistLogoView: View {
     }
 }
 
-/// Artist logo items for an album's menus.
+/// Album and artist logo items for an album's menus.
 struct ArtistLogoMenuItems: View {
     let album: Album
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var state: AppState
 
     var body: some View {
+        if album.albumLogo != nil {
+            if album.hidesAlbumLogo == true {
+                Button("Show Album Logo") { library.setAlbumLogoHidden(album.id, false) }
+            } else {
+                Button("Show Album Title") { library.setAlbumLogoHidden(album.id, true) }
+            }
+        }
+        Button(album.albumLogo == nil ? "Use Album Logo…" : "Change Album Logo…") { state.albumLogoAlbum = IDRef(id: album.id) }
         if album.artistLogo != nil {
             if album.hidesArtistLogo == true {
                 Button("Show Artist Logo") { library.setArtistLogoHidden(forArtistOf: album.id, false) }
@@ -246,6 +258,105 @@ struct ArtistLogoPicker: View {
             defer { saving = false }
             do {
                 try await library.replaceArtistLogo(forArtistOf: albumID, with: data)
+                dismiss()
+            } catch { message = error.localizedDescription }
+        }
+    }
+}
+
+/// Picks a logo for the album's title: its lettering cut out of the front cover, or a
+/// file. It's shown in place of the title under the covers.
+struct AlbumLogoPicker: View {
+    let albumID: UUID
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var cutOut: Data?
+    @State private var file: (name: String, data: Data)?
+    @State private var useCutOut = true
+    @State private var reading = true
+    @State private var saving = false
+    @State private var importing = false
+    @State private var message: String?
+
+    private var album: Album? { library.album(albumID) }
+    private var chosen: Data? { file?.data ?? (useCutOut ? cutOut : nil) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Album Logo").font(Typography.albumTitle(22))
+                Spacer()
+                Button("Close") { dismiss() }
+            }
+            Text("The title’s own lettering, cut out of the front cover, or an image of your choice, shown in place of the album title under the covers. Right-click the title or logo to switch between them.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.75))
+                RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.9)).padding(.leading, 300)
+                if let data = chosen, let image = NSImage(data: data) {
+                    Image(nsImage: image).resizable().interpolation(.high).scaledToFit().padding(18)
+                } else if let current = album?.albumLogo, file == nil {
+                    ArtistLogoView(logo: current, height: 90)
+                } else {
+                    Text(reading ? "Reading the cover…" : "No logo chosen").foregroundStyle(.secondary)
+                }
+            }
+            .frame(height: 150)
+            .accessibilityHidden(true)
+            if !reading && cutOut == nil && file == nil {
+                Text(album?.hasArtwork == true
+                     ? "Cover Flow couldn’t find “\(album?.title ?? "")” written on the front cover. Choose an image file instead."
+                     : "This album has no front cover to take the title from. Choose an image file instead.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
+            HStack {
+                if cutOut != nil, file != nil || !useCutOut {
+                    Button("Use Cut-Out from Cover") { file = nil; useCutOut = true }
+                }
+                Button("Choose File…") { importing = true }
+                if album?.albumLogo != nil {
+                    Button("Remove Logo") { save(nil) }
+                }
+                Spacer()
+                if saving { ProgressView().controlSize(.small) }
+                Button("Cancel") { dismiss() }
+                Button("Use Logo") { if let chosen { save(chosen) } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(saving || chosen == nil)
+            }
+            .disabled(saving)
+        }
+        .padding(24)
+        .frame(width: 620)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.image]) { result in
+            guard case .success(let url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url), data.count <= 20 * 1024 * 1024, NSImage(data: data) != nil else {
+                message = "That file isn’t an image Cover Flow can use."
+                return
+            }
+            file = (url.lastPathComponent, data); message = nil
+        }
+        .task {
+            guard let album, let artworkFile = album.artworkFile else { reading = false; return }
+            let url = library.artwork.fileURL(artworkFile), title = album.title
+            cutOut = await Task.detached(priority: .userInitiated) {
+                CoverLetteringMatcher.titleLogo(imageURL: url, title: title)
+            }.value
+            // An album that has a logo already keeps showing it until you pick the cut-out.
+            useCutOut = album.albumLogo == nil
+            reading = false
+        }
+    }
+
+    private func save(_ data: Data?) {
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await library.replaceAlbumLogo(albumID, with: data)
                 dismiss()
             } catch { message = error.localizedDescription }
         }

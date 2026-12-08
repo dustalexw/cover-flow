@@ -990,6 +990,30 @@ final class LibraryStore: ObservableObject {
         scheduleSave()
     }
 
+    /// Saves the album's title logo and shows it in place of the title; nil data removes it.
+    func replaceAlbumLogo(_ id: UUID, with data: Data?) async throws {
+        guard album(id) != nil else { throw MusicLookupError.itemRemoved }
+        let store = artwork
+        var saved: AlbumImage?
+        if let data {
+            saved = try await Task.detached(priority: .userInitiated) {
+                try store.saveExtra(data: data, albumID: id, kind: .logo)
+            }.value
+        }
+        guard let i = albumIndex[id] else { if let saved { store.removeExtras([saved]) }; return }
+        if let old = albums[i].albumLogo { store.removeExtras([old]) }
+        albums[i].albumLogo = saved
+        albums[i].hidesAlbumLogo = nil
+        scheduleSave()
+    }
+
+    /// Shows the album's title instead of its logo, or the logo again.
+    func setAlbumLogoHidden(_ id: UUID, _ hidden: Bool) {
+        guard let i = albumIndex[id], albums[i].albumLogo != nil else { return }
+        albums[i].hidesAlbumLogo = hidden ? true : nil
+        scheduleSave()
+    }
+
     // MARK: Cover Lettering
 
     /// Reads the album's front cover and matches its lettering to a font, once per cover.
@@ -1069,6 +1093,7 @@ final class LibraryStore: ObservableObject {
                 artwork.removeExtras(albums[index].formatImages ?? [])
                 artwork.removeExtras(albums[index].spineImages ?? [])
                 artwork.removeExtras(albums[index].artistLogo.map { [$0] } ?? [])
+                artwork.removeExtras(albums[index].albumLogo.map { [$0] } ?? [])
             }
         }
         albums.removeAll { affectedAlbums.contains($0.id) && $0.trackIDs.isEmpty }
@@ -1088,6 +1113,7 @@ final class LibraryStore: ObservableObject {
             artwork.removeExtras(album.formatImages ?? [])
             artwork.removeExtras(album.spineImages ?? [])
             artwork.removeExtras(album.artistLogo.map { [$0] } ?? [])
+            artwork.removeExtras(album.albumLogo.map { [$0] } ?? [])
             for t in album.trackIDs {
                 if deleteDemoAudio, let track = tracks[t], track.isDemo { try? FileManager.default.removeItem(at: track.fileURL) }
                 tracks[t] = nil

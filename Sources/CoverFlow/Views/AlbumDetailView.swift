@@ -28,7 +28,7 @@ struct AlbumDetailView: View {
                 .frame(width: 420, height: 200)
             }
         }
-        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.artistLogoAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
+        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.artistLogoAlbum == nil && state.albumLogoAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
                                      onDismiss: { dismiss() }, onTogglePlayback: { player.togglePlayPause() }))
         .sheet(item: $state.editAlbum) { ref in
             AlbumEditView(albumID: ref.id).environmentObject(library)
@@ -41,6 +41,9 @@ struct AlbumDetailView: View {
         }
         .sheet(item: $state.artistLogoAlbum) { ref in
             ArtistLogoPicker(albumID: ref.id).environmentObject(library)
+        }
+        .sheet(item: $state.albumLogoAlbum) { ref in
+            AlbumLogoPicker(albumID: ref.id).environmentObject(library)
         }
         .sheet(isPresented: $downloadArtwork) {
             if let album = library.album(albumID) {

@@ -331,6 +331,112 @@ enum CoverLetteringMatcher {
     }
 }
 
+// MARK: - The title as a logo
+
+extension CoverLetteringMatcher {
+    /// The album title's lettering cut out of the front cover as a transparent PNG: the
+    /// cover lines that read as the title (or part of it), ink in its own colours and the
+    /// background taken away. Nil when the title can't be found on the cover.
+    static func titleLogo(imageURL: URL, title: String) -> Data? {
+        guard let image = loadImage(imageURL, maxPixels: 2400) else { return nil }
+        let target = comparable(title)
+        guard target.count >= 2 else { return nil }
+        let parts = recognize(image).filter { line in
+            line.box.width * CGFloat(image.width) >= line.box.height * CGFloat(image.height)
+                && textSimilarity(comparable(line.text), target) >= 0.6
+        }
+        guard let first = parts.first else { return nil }
+        let box = parts.dropFirst().reduce(first.box) { $0.union($1.box) }
+        guard let crop = cropLine(image, box) else { return nil }
+        return cutOut(crop)
+    }
+
+    /// Keeps the ink of a piece of lettering and makes the rest transparent. Edges fade
+    /// with how close each pixel is to the ink's grey level, so they stay smooth.
+    static func cutOut(_ image: CGImage) -> Data? {
+        let width = image.width, height = image.height
+        guard width >= 8, height >= 6, width * height <= 6_000_000 else { return nil }
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn: Bool = rgba.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        let count = width * height
+        var grey = [UInt8](repeating: 0, count: count)
+        for i in 0..<count {
+            let r = Int(rgba[i * 4]), g = Int(rgba[i * 4 + 1]), b = Int(rgba[i * 4 + 2])
+            grey[i] = UInt8((r * 299 + g * 587 + b * 114) / 1000)
+        }
+        let threshold = otsu(grey)
+        var ink = grey.map { $0 > threshold }
+        var edge = 0, edgeInk = 0
+        for x in 0..<width { for y in [0, height - 1] { edge += 1; if ink[y * width + x] { edgeInk += 1 } } }
+        for y in 0..<height { for x in [0, width - 1] { edge += 1; if ink[y * width + x] { edgeInk += 1 } } }
+        if edgeInk * 2 > edge { ink = ink.map { !$0 } }
+
+        // Mean grey and colour of the ink, and mean grey of the background.
+        var inkGrey = 0.0, paperGrey = 0.0, inkCount = 0.0
+        var inkR = 0.0, inkG = 0.0, inkB = 0.0
+        for i in 0..<count {
+            if ink[i] {
+                inkGrey += Double(grey[i]); inkCount += 1
+                inkR += Double(rgba[i * 4]); inkG += Double(rgba[i * 4 + 1]); inkB += Double(rgba[i * 4 + 2])
+            } else {
+                paperGrey += Double(grey[i])
+            }
+        }
+        guard inkCount >= 20, inkCount < Double(count) else { return nil }
+        inkGrey /= inkCount; paperGrey /= Double(count) - inkCount
+        inkR /= inkCount; inkG /= inkCount; inkB /= inkCount
+        let span = inkGrey - paperGrey
+        guard abs(span) >= 12 else { return nil }
+
+        var out = [UInt8](repeating: 0, count: count * 4)
+        var minX = width, maxX = -1, minY = height, maxY = -1
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = y * width + x
+                let t = ((Double(grey[i]) - paperGrey) / span - 0.15) / 0.7
+                let alpha = min(1, max(0, t))
+                guard alpha > 0.02 else { continue }
+                // Solid ink keeps its own colour; soft edges take the ink's average so
+                // the background doesn't show as a halo.
+                let r = alpha >= 0.98 ? Double(rgba[i * 4]) : inkR
+                let g = alpha >= 0.98 ? Double(rgba[i * 4 + 1]) : inkG
+                let b = alpha >= 0.98 ? Double(rgba[i * 4 + 2]) : inkB
+                out[i * 4] = UInt8(min(255, r * alpha))
+                out[i * 4 + 1] = UInt8(min(255, g * alpha))
+                out[i * 4 + 2] = UInt8(min(255, b * alpha))
+                out[i * 4 + 3] = UInt8(min(255, 255 * alpha))
+                if alpha > 0.5 { minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y) }
+            }
+        }
+        guard maxX > minX, maxY > minY else { return nil }
+        let pad = max(2, (maxY - minY) / 12)
+        let bounds = CGRect(x: max(0, minX - pad), y: max(0, minY - pad),
+                            width: min(width, maxX + pad + 1) - max(0, minX - pad),
+                            height: min(height, maxY + pad + 1) - max(0, minY - pad))
+        let data = NSMutableData()
+        let made: Bool = out.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let whole = context.makeImage(),
+                  // Rows are stored top first, as in the source image.
+                  let logo = whole.cropping(to: bounds),
+                  let destination = CGImageDestinationCreateWithData(data as CFMutableData, "public.png" as CFString, 1, nil)
+            else { return false }
+            CGImageDestinationAddImage(destination, logo, nil)
+            return CGImageDestinationFinalize(destination)
+        }
+        return made ? data as Data : nil
+    }
+}
+
 // MARK: - Showing it
 
 extension LetteringFont {

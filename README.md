@@ -602,13 +602,18 @@ the closest. Capitals on the cover stay capitals. Hover the title to see which f
 matched and from what. Covers without readable lettering keep the usual serif; each cover is
 read once, and again only when its artwork changes. Spines use the same font.
 
-### Artist logos
+### Artist and album logos
 
 Right-click the artist's name under the carousel (or use an album's context or … menu) and
 choose **Use Artist Logo…** to swap the name for the artist's logo, from TheAudioDB and, with a
 free fanart.tv key, fanart.tv's HD logos, or from a file. The logo is used on every album by
 that artist. **Show Artist Name** switches back on demand and **Show Artist Logo** brings it
 back; the logo is kept until you remove it.
+
+**Use Album Logo…** does the same for the title: Cover Flow cuts the title's own lettering
+out of the front cover (background removed, ink in its own colours) and shows it in place of
+the title, or you can choose an image file. **Show Album Title** / **Show Album Logo** switch
+between them.
 
 ## Immersive artwork scenes
 

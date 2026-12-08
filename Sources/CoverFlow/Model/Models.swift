@@ -64,6 +64,11 @@ struct Album: Identifiable, Codable, Hashable {
     var hidesArtistLogo: Bool? = nil
     /// The logo to show instead of the artist's name, if any.
     var shownArtistLogo: AlbumImage? { hidesArtistLogo == true ? nil : artistLogo }
+    /// The album's title as a logo (cut from the cover or a file), shown in place of the
+    /// title unless hidden.
+    var albumLogo: AlbumImage? = nil
+    var hidesAlbumLogo: Bool? = nil
+    var shownAlbumLogo: AlbumImage? { hidesAlbumLogo == true ? nil : albumLogo }
 
     /// An edition's front, back or medium (`.disc`) image.
     func formatImage(_ media: PhysicalMedia, _ kind: AlbumImageKind) -> AlbumImage? {
@@ -102,7 +107,7 @@ struct Album: Identifiable, Codable, Hashable {
 enum AlbumImageKind: String, Codable, Hashable, Sendable {
     /// The back cover, a disc (CD/vinyl label), or a page of the booklet (insert).
     /// `front` is only used for an edition's own front (see Album.formatImages), and
-    /// `spine` only in Album.spineImages, and `logo` only in Album.artistLogo.
+    /// `spine` only in Album.spineImages, and `logo` only in Album.artistLogo and albumLogo.
     case back, disc, booklet, front, spine, logo
 }
 

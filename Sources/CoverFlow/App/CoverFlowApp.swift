@@ -26,6 +26,8 @@ final class AppState: ObservableObject {
     @Published var appearanceAlbum: IDRef?
     /// The album whose artist logo is being chosen.
     @Published var artistLogoAlbum: IDRef?
+    /// The album whose title logo is being chosen.
+    @Published var albumLogoAlbum: IDRef?
     @Published var showQueue: Bool {
         didSet { UserDefaults.standard.set(showQueue, forKey: "showQueue") }
     }

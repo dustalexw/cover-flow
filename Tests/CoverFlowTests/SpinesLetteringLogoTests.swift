@@ -96,6 +96,21 @@ final class SpinesLetteringLogoTests: XCTestCase {
         XCTAssertLessThan(a.density, 0.6)
     }
 
+    func testTitleLetteringIsCutOutWithATransparentBackground() throws {
+        let image = try XCTUnwrap(lettering(ink: .systemYellow, paper: .black))
+        let png = try XCTUnwrap(CoverLetteringMatcher.cutOut(image))
+        let logo = try XCTUnwrap(NSBitmapImageRep(data: png))
+        // Cropped to the lettering, with clear corners and solid yellow-ish ink inside.
+        XCTAssertLessThan(logo.pixelsWide, 420)
+        XCTAssertLessThan(logo.pixelsHigh, 90)
+        XCTAssertEqual(logo.colorAt(x: 0, y: 0)?.alphaComponent ?? 1, 0, accuracy: 0.05)
+        var solid = 0
+        for x in 0..<logo.pixelsWide { for y in 0..<logo.pixelsHigh where (logo.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.9 { solid += 1 } }
+        XCTAssertGreaterThan(solid, 200)
+        // Nothing to cut from a blank image.
+        XCTAssertNil(CoverLetteringMatcher.cutOut(try XCTUnwrap(lettering(ink: .black, paper: .black))))
+    }
+
     func testArtistLogosAreParsed() throws {
         let adb = """
         {"artists":[{"strArtist":"Someone Else","strArtistLogo":"https://r2.theaudiodb.com/x.png"},
