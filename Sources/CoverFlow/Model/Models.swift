@@ -47,6 +47,31 @@ struct Album: Identifiable, Codable, Hashable {
     var userEdited: Bool
     /// Optional so libraries saved before album customization still decode unchanged.
     var appearance: AlbumAppearance? = nil
+    /// Back cover and disc (CD/vinyl label) art. Optional so older libraries decode unchanged.
+    var extraImages: [AlbumImage]? = nil
+    /// Artwork of a particular edition (vinyl, cassette or CD): its front, back and the
+    /// record label, tape or disc. A separate optional list, so older libraries (and older
+    /// versions of the app) read the file unchanged.
+    var formatImages: [AlbumImage]? = nil
+
+    /// An edition's front, back or medium (`.disc`) image.
+    func formatImage(_ media: PhysicalMedia, _ kind: AlbumImageKind) -> AlbumImage? {
+        formatImages?.first { $0.format == media && $0.kind == kind }
+    }
+
+    var backImage: AlbumImage? { extraImages?.first { $0.kind == .back } }
+    /// Disc art in disc order (disc 1 first).
+    var discImages: [AlbumImage] {
+        let own = (extraImages ?? []).filter { $0.kind == .disc }
+        // Without its own disc art, a CD edition's (Format Artwork) is used.
+        let list = own.isEmpty ? (formatImages ?? []).filter { $0.format == .cd && $0.kind == .disc } : own
+        return list.sorted { ($0.disc ?? 1) < ($1.disc ?? 1) }
+    }
+    /// Booklet pages in page order.
+    var bookletPages: [AlbumImage] {
+        (extraImages ?? []).filter { $0.kind == .booklet }.sorted { ($0.disc ?? 1) < ($1.disc ?? 1) }
+    }
+    var hasExtraImages: Bool { !(extraImages ?? []).isEmpty }
 
     var hasArtwork: Bool { artworkFile != nil }
     var artworkAspect: CGFloat {
@@ -55,6 +80,26 @@ struct Album: Identifiable, Codable, Hashable {
     }
     var artworkKey: String { "\(id.uuidString)-\(artworkVersion)" }
     var panelAppearance: AlbumAppearance { appearance ?? AlbumAppearance() }
+}
+
+enum AlbumImageKind: String, Codable, Hashable, Sendable {
+    /// The back cover, a disc (CD/vinyl label), or a page of the booklet (insert).
+    /// `front` is only used for an edition's own front (see Album.formatImages).
+    case back, disc, booklet, front
+}
+
+/// An extra picture of the record: its back cover or a disc label. Stored next to the
+/// front cover in the Artwork folder.
+struct AlbumImage: Codable, Hashable, Sendable {
+    var kind: AlbumImageKind
+    /// File name inside the Artwork folder.
+    var file: String
+    /// Disc number for disc art, page number for booklet pages (1 when unknown).
+    var disc: Int?
+    var pixelWidth: Int
+    var pixelHeight: Int
+    /// Set for an edition's artwork (Album.formatImages).
+    var format: PhysicalMedia? = nil
 }
 
 struct AlbumAppearance: Codable, Hashable {

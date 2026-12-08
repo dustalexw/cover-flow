@@ -90,6 +90,8 @@ final class LibraryStore: ObservableObject {
     private var pendingSave: DispatchWorkItem?
     /// Identifies the running organize pass, so late progress updates from a finished one are ignored.
     private var organizeRun: UUID?
+    /// Album/disc/folder combinations already searched for back and disc art in this import.
+    private var extraArtworkChecked = Set<String>()
     /// Lets the player drop tracks that left the collection.
     var onTracksRemoved: ((Set<UUID>) -> Void)?
 
@@ -278,6 +280,8 @@ final class LibraryStore: ObservableObject {
     }
 
     private func runImport(_ urls: [URL]) async {
+        extraArtworkChecked = []
+        defer { extraArtworkChecked = [] }
         let found = await Task.detached(priority: .userInitiated) { Self.enumerate(urls) }.value
         var report = ImportReport()
         report.unsupported = found.unsupported.map(\.lastPathComponent)
@@ -389,7 +393,146 @@ final class LibraryStore: ObservableObject {
                 albums[j].artworkVersion += 1
             }
         }
+        if !isDemo { await addExtraArtwork(albumID: albumID, audio: url, disc: meta.discNumber ?? 1) }
         return (albumID, track.id)
+    }
+
+    /// Back cover and disc art from the track's folder or tags, for kinds/discs the album lacks.
+    private func addExtraArtwork(albumID: UUID, audio: URL, disc: Int) async {
+        let key = "\(albumID.uuidString)|\(disc)|\(audio.deletingLastPathComponent().path)"
+        guard extraArtworkChecked.insert(key).inserted else { return }
+        await addLocalExtraArtwork(albumID: albumID, audio: audio, disc: disc)
+    }
+
+    @discardableResult
+    private func addLocalExtraArtwork(albumID: UUID, audio: URL, disc: Int) async -> Int {
+        guard let album = album(albumID) else { return 0 }
+        let have = Set((album.extraImages ?? []).map { "\($0.kind.rawValue)\($0.disc ?? 0)" })
+        let store = artwork
+        let saved = await Task.detached(priority: .utility) { () -> [AlbumImage] in
+            ExtraArtworkReader.read(for: audio, trackDisc: disc)
+                .filter { !have.contains("\($0.kind.rawValue)\($0.disc ?? 0)") }
+                .compactMap { try? store.saveExtra(data: $0.data, albumID: albumID, kind: $0.kind, disc: $0.disc) }
+        }.value
+        guard !saved.isEmpty else { return 0 }
+        guard let i = albums.firstIndex(where: { $0.id == albumID }) else { store.removeExtras(saved); return 0 }
+        albums[i].extraImages = (albums[i].extraImages ?? []) + saved
+        return saved.count
+    }
+
+    // MARK: Back cover and disc art for albums already in the collection
+
+    /// Disc numbers of the album's tracks (1 when untagged).
+    func discNumbers(of album: Album) -> Set<Int> {
+        let discs = Set(tracks(of: album).map { max(1, $0.discNumber ?? 1) })
+        return discs.isEmpty ? [1] : discs
+    }
+
+    /// Whether the album still lacks a back cover or art for one of its discs.
+    func needsExtraArt(_ album: Album) -> Bool {
+        guard !album.isDemo else { return false }
+        let haveDiscs = Set(album.discImages.compactMap(\.disc))
+        return album.backImage == nil || !discNumbers(of: album).isSubset(of: haveDiscs)
+    }
+
+    /// Looks beside each of the album's tracks (and in their artwork folders) for back
+    /// and disc images the album doesn't have yet. Returns how many were added.
+    @discardableResult
+    func scanLocalExtraArt(_ id: UUID) async -> Int {
+        guard let album = album(id), !album.isDemo else { return 0 }
+        var seen = Set<String>(), added = 0
+        for track in tracks(of: album) where !track.isDemo {
+            let disc = max(1, track.discNumber ?? 1)
+            guard seen.insert("\(disc)|\(track.fileURL.deletingLastPathComponent().path)").inserted else { continue }
+            added += await addLocalExtraArtwork(albumID: id, audio: track.fileURL, disc: disc)
+        }
+        if added > 0 { scheduleSave() }
+        return added
+    }
+
+    /// Albums imported before back and disc art existed get one look through their folders.
+    func scanLibraryForLocalExtraArtOnce() {
+        let key = "extraArt.localScanVersion"
+        guard UserDefaults.standard.integer(forKey: key) < 2 else { return }
+        let ids = albums.filter { !$0.isDemo && needsExtraArt($0) }.map(\.id)
+        Task {
+            var found = 0
+            for id in ids where !Task.isCancelled {
+                if await scanLocalExtraArt(id) > 0 { found += 1 }
+            }
+            UserDefaults.standard.set(2, forKey: key)
+            if found > 0 {
+                notice = "Found back covers or disc art for \(found) album\(found == 1 ? "" : "s") in your music folders. Flip a cover in Cover Flow (F) to see it."
+            }
+        }
+    }
+
+    /// Fills in missing back covers and disc art: first from the albums' folders and
+    /// tags, then online (Cover Art Archive, TheAudioDB, and fanart.tv with a key), for
+    /// albums MusicBrainz matches confidently. Existing images are kept.
+    func findExtraArt(_ ids: [UUID]) {
+        guard importProgress == nil else {
+            notice = "Cover Flow is busy importing or organizing. Try again when it finishes."
+            return
+        }
+        let targets = ids.compactMap { album($0) }.filter { needsExtraArt($0) }
+        guard !targets.isEmpty else {
+            notice = ids.count == 1 ? "This album already has a back cover and disc art. Use Find Artwork Online… to replace them."
+                                    : "Every album already has a back cover and disc art."
+            return
+        }
+        let fanartKey = ExtraArtSettings.fanartKey
+        importProgress = ImportProgress(done: 0, total: targets.count, current: targets[0].title, activity: "Finding back & disc art")
+        Task {
+            var improved = 0, unmatched = 0, failed = 0
+            search: for (n, target) in targets.enumerated() {
+                importProgress = ImportProgress(done: n, total: targets.count, current: target.title, activity: "Finding back & disc art")
+                var added = await scanLocalExtraArt(target.id)
+                if let album = album(target.id), needsExtraArt(album) {
+                    do {
+                        if let count = try await downloadExtraArt(album, fanartKey: fanartKey) { added += count } else { unmatched += 1 }
+                    } catch {
+                        failed += 1
+                        // A long rate limit applies to every album after this one too.
+                        if case MusicLookupError.rateLimited = error { break search }
+                    }
+                }
+                if added > 0 { improved += 1 }
+            }
+            importProgress = nil
+            var message = targets.count == 1
+                ? (improved == 1 ? "Added back cover or disc art to “\(targets[0].title)”. Flip the cover in Cover Flow (F) to see it."
+                                 : unmatched == 1 ? "Couldn’t find “\(targets[0].title)” on MusicBrainz with that title and artist. Try Find Artwork Online… to search by hand."
+                                 : "No back cover or disc art found for “\(targets[0].title)”.")
+                : "Added back covers or disc art to \(improved) of \(targets.count) albums."
+            if targets.count > 1 && unmatched > 0 { message += " \(unmatched) couldn’t be matched on MusicBrainz." }
+            if failed > 0 { message += " \(failed) lookup\(failed == 1 ? "" : "s") failed; try again later." }
+            notice = message
+        }
+    }
+
+    /// Downloads online back/disc art the album lacks. Nil when no confident match.
+    private func downloadExtraArt(_ album: Album, fanartKey: String?) async throws -> Int? {
+        let client = MusicLookupClient.shared
+        guard let match = try await client.bestMatch(title: album.title, artist: album.artist) else { return nil }
+        let haveDiscs = Set(album.discImages.compactMap(\.disc))
+        let albumDiscs = discNumbers(of: album)
+        var found = await client.albumExtras(match, fanartKey: fanartKey)
+        // Only the album's own discs; a single-disc album takes the first disc image.
+        if albumDiscs == [1], !found.contains(where: { $0.kind == .disc && $0.disc == 1 }),
+           let first = found.first(where: { $0.kind == .disc }) {
+            found.append(CoverArtExtra(kind: .disc, disc: 1, url: first.url, source: first.source))
+        }
+        let wanted = found.filter { extra in
+            extra.kind == .back ? album.backImage == nil
+                : albumDiscs.contains(extra.disc ?? 1) && !haveDiscs.contains(extra.disc ?? 1)
+        }
+        var images: [(kind: AlbumImageKind, disc: Int?, data: Data)] = []
+        for extra in wanted {
+            try Task.checkCancellation()
+            if let data = try? await client.extraImage(extra) { images.append((extra.kind, extra.disc, data)) }
+        }
+        return images.isEmpty ? 0 : await replaceExtraImages(album.id, with: images)
     }
 
     /// Orders tracks by disc and track number and settles the album's display artist.
@@ -508,8 +651,39 @@ final class LibraryStore: ObservableObject {
         var discNumber: String
     }
 
+    // MARK: Saving edits to the audio files
+
+    static let writeEditsDefaultsKey = "tags.writeEditsToFiles"
+    /// Settings › Editing: also save album and track edits into the audio files' tags.
+    var writesEditsToFiles: Bool { UserDefaults.standard.bool(forKey: Self.writeEditsDefaultsKey) }
+    private static let placeholders: Set<String> = ["Unknown Artist", "Unknown Album"]
+
+    /// Adds a tag change: the new value, or a removal when the user cleared a value.
+    /// Placeholder names are never written.
+    private static func put(_ key: String, _ new: String?, was old: String?, into fields: inout [String: String]) {
+        let value = (new ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty {
+            if !(old ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { fields[key] = "" }
+        } else if !placeholders.contains(value) {
+            fields[key] = value
+        }
+    }
+
+    private func saveTagsToFiles(_ changes: [(url: URL, fields: [String: String])]) {
+        let changes = changes.filter { !$0.fields.isEmpty }
+        guard !changes.isEmpty else { return }
+        artworkWriteReport = nil
+        Task {
+            let report = await ArtworkTagWriter.shared.writeTags(changes)
+            notice = report.summary
+            if !report.failures.isEmpty { artworkWriteReport = report }
+        }
+    }
+
     func updateAlbum(_ id: UUID, title: String, artist: String, year: String, genre: String, trackEdits: [TrackEdit]) {
         guard let i = albumIndex[id] else { return }
+        let oldAlbum = albums[i]
+        let oldTracks = Dictionary(uniqueKeysWithValues: tracks(of: oldAlbum).map { ($0.id, $0) })
         albums[i].title = title.nonEmpty ?? albums[i].title
         albums[i].artist = artist.nonEmpty ?? albums[i].artist
         albums[i].year = Int(year.trimmingCharacters(in: .whitespaces))
@@ -529,6 +703,63 @@ final class LibraryStore: ObservableObject {
         finalizeAlbum(id)
         rebuildIndex()
         scheduleSave()
+        guard writesEditsToFiles, let album = album(id) else { return }
+        // Album-wide details only when changed (tracks may differ in year or genre);
+        // each track's title and numbers as shown in the editor.
+        let edited = Set(trackEdits.map(\.id))
+        var changes: [(url: URL, fields: [String: String])] = []
+        for track in tracks(of: album) where !track.isDemo {
+            let old = oldTracks[track.id]
+            var fields: [String: String] = [:]
+            if album.title != oldAlbum.title { Self.put("ALBUM", album.title, was: oldAlbum.title, into: &fields) }
+            if album.artist != oldAlbum.artist { Self.put("ALBUMARTIST", album.artist, was: oldAlbum.artist, into: &fields) }
+            if album.year != oldAlbum.year { Self.put("DATE", album.year.map(String.init), was: oldAlbum.year.map(String.init), into: &fields) }
+            if album.genre != oldAlbum.genre { Self.put("GENRE", album.genre, was: oldAlbum.genre, into: &fields) }
+            if track.artist != old?.artist { Self.put("ARTIST", track.artist, was: old?.artist, into: &fields) }
+            if edited.contains(track.id) {
+                Self.put("TITLE", track.title, was: old?.title, into: &fields)
+                Self.put("TRACKNUMBER", track.trackNumber.map(String.init), was: old?.trackNumber.map(String.init), into: &fields)
+                Self.put("DISCNUMBER", track.discNumber.map(String.init), was: old?.discNumber.map(String.init), into: &fields)
+            }
+            changes.append((track.fileURL, fields))
+        }
+        saveTagsToFiles(changes)
+    }
+
+    /// Edit Track Info: changes one track in the library, and in the audio file's tags
+    /// when "Save edits to audio files" is on.
+    /// Empty title or artist keeps the current value; numbers that don't parse are cleared.
+    func updateTrack(_ id: UUID, title: String, artist: String, trackNumber: String, discNumber: String,
+                     year: String, genre: String) {
+        guard var t = tracks[id] else { return }
+        let old = t
+        func number(_ s: String) -> Int? {
+            Int(s.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil }
+        }
+        t.title = title.nonEmpty ?? t.title
+        t.artist = artist.nonEmpty ?? t.artist
+        t.trackNumber = number(trackNumber)
+        t.discNumber = number(discNumber)
+        t.year = number(year)
+        t.genre = genre.nonEmpty
+        t.missingMetadata = false
+        tracks[id] = t
+        if let albumID = trackToAlbum[id] {
+            // Re-sort by the new numbers and settle the album artist (it becomes
+            // "Various Artists" if the tracks now disagree, unless the album was edited).
+            finalizeAlbum(albumID)
+        }
+        rebuildIndex()
+        scheduleSave()
+        guard writesEditsToFiles, !t.isDemo else { return }
+        var fields: [String: String] = [:]
+        Self.put("TITLE", t.title, was: old.title, into: &fields)
+        Self.put("ARTIST", t.artist, was: old.artist, into: &fields)
+        Self.put("TRACKNUMBER", t.trackNumber.map(String.init), was: old.trackNumber.map(String.init), into: &fields)
+        Self.put("DISCNUMBER", t.discNumber.map(String.init), was: old.discNumber.map(String.init), into: &fields)
+        Self.put("DATE", t.year.map(String.init), was: old.year.map(String.init), into: &fields)
+        Self.put("GENRE", t.genre, was: old.genre, into: &fields)
+        saveTagsToFiles([(t.fileURL, fields)])
     }
 
     func chooseReplacementArtwork(for id: UUID) {
@@ -541,6 +772,72 @@ final class LibraryStore: ObservableObject {
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated { self?.replaceArtwork(id, with: url) }
+        }
+    }
+
+    /// Choose Artwork from File › Back Cover / Disc Art: saves the image for the album,
+    /// replacing any it had for that kind and disc.
+    func chooseExtraArtwork(for id: UUID, kind: AlbumImageKind, disc: Int?) {
+        guard let album = album(id) else { return }
+        let what = kind == .back ? "back cover" : (discNumbers(of: album).count > 1 ? "art for disc \(disc ?? 1)" : "disc art")
+        let panel = NSOpenPanel()
+        panel.title = "Choose \(kind == .back ? "Back Cover" : "Disc Art")"
+        panel.message = "Choose an image to use as the \(what) of “\(album.title)”. It’s shown when you flip the cover in Cover Flow."
+        panel.prompt = "Use Image"
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task {
+                    let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+                    guard let data, data.count <= 40 * 1024 * 1024 else {
+                        self.notice = "Couldn’t read that image file."
+                        return
+                    }
+                    let saved = await self.replaceExtraImages(id, with: [(kind: kind, disc: kind == .disc ? (disc ?? 1) : nil, data: data)])
+                    self.notice = saved > 0
+                        ? "Saved the \(what). Flip the cover in Cover Flow (F) to see it."
+                        : "Couldn’t use that file as artwork. Choose a JPEG, PNG, HEIC or other image."
+                }
+            }
+        }
+    }
+
+    /// Choose Artwork from File › Booklet Pages: the chosen images, in name order,
+    /// become the album's booklet (replacing any it had). It's shown inside the lid
+    /// when a cover opens like a jewel case.
+    func chooseBookletPages(for id: UUID) {
+        guard let album = album(id) else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose Booklet Pages"
+        panel.message = "Choose the scanned pages of the booklet for “\(album.title)”, in any order; they’re sorted by name (page 1 first)."
+        panel.prompt = "Use Pages"
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.begin { [weak self] response in
+            guard response == .OK else { return }
+            let urls = panel.urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task {
+                    let pages = await Task.detached(priority: .userInitiated) { () -> [Data] in
+                        urls.prefix(40).compactMap { url in
+                            guard let data = try? Data(contentsOf: url), data.count <= 40 * 1024 * 1024 else { return nil }
+                            return data
+                        }
+                    }.value
+                    guard !pages.isEmpty else { self.notice = "Couldn’t read those image files."; return }
+                    let old = self.album(id)?.bookletPages.compactMap(\.disc) ?? []
+                    let saved = await self.replaceExtraImages(id, with: pages.enumerated().map { (kind: AlbumImageKind.booklet, disc: Optional($0.offset + 1), data: $0.element) })
+                    let extra = old.filter { $0 > pages.count }.map { (kind: AlbumImageKind.booklet, disc: Optional($0)) }
+                    self.removeExtraImages(id, only: extra)
+                    self.notice = saved > 0
+                        ? "Saved a \(saved)-page booklet. Open the cover like a jewel case (View › Turning Covers Over) to see it."
+                        : "Couldn’t use those files as booklet pages."
+                }
+            }
         }
     }
 
@@ -590,6 +887,75 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// Saves downloaded back/disc art, replacing the album's existing image of the same
+    /// kind and disc. Returns how many images were saved.
+    @discardableResult
+    func replaceExtraImages(_ id: UUID, with items: [(kind: AlbumImageKind, disc: Int?, data: Data)]) async -> Int {
+        guard album(id) != nil, !items.isEmpty else { return 0 }
+        let store = artwork
+        let payload = items.map { ($0.kind, $0.disc, $0.data) }
+        let saved = await Task.detached(priority: .userInitiated) { () -> [AlbumImage] in
+            payload.compactMap { try? store.saveExtra(data: $0.2, albumID: id, kind: $0.0, disc: $0.1) }
+        }.value
+        guard let i = albumIndex[id] else { store.removeExtras(saved); return 0 }
+        let replaced = Set(saved.map { "\($0.kind.rawValue)\($0.disc ?? 0)" })
+        let old = (albums[i].extraImages ?? []).filter { replaced.contains("\($0.kind.rawValue)\($0.disc ?? 0)") }
+        albums[i].extraImages = (albums[i].extraImages ?? []).filter { !replaced.contains("\($0.kind.rawValue)\($0.disc ?? 0)") } + saved
+        store.removeExtras(old)
+        scheduleSave()
+        return saved.count
+    }
+
+    /// Saves an edition's artwork (vinyl, cassette or CD), replacing that edition's image
+    /// of the same kind. Returns how many images were saved.
+    @discardableResult
+    func replaceFormatImages(_ id: UUID, format: PhysicalMedia, with items: [(kind: AlbumImageKind, data: Data)]) async -> Int {
+        guard album(id) != nil, !items.isEmpty else { return 0 }
+        let store = artwork
+        let payload = items.map { ($0.kind, $0.data) }
+        let saved = await Task.detached(priority: .userInitiated) { () -> [AlbumImage] in
+            payload.compactMap { try? store.saveExtra(data: $0.1, albumID: id, kind: $0.0, format: format) }
+        }.value
+        guard let i = albumIndex[id] else { store.removeExtras(saved); return 0 }
+        let kinds = Set(saved.map(\.kind))
+        let old = (albums[i].formatImages ?? []).filter { $0.format == format && kinds.contains($0.kind) }
+        albums[i].formatImages = (albums[i].formatImages ?? []).filter { !($0.format == format && kinds.contains($0.kind)) } + saved
+        store.removeExtras(old)
+        scheduleSave()
+        return saved.count
+    }
+
+    /// Removes an edition's artwork (or, with nil, every edition's).
+    func removeFormatImages(_ id: UUID, format: PhysicalMedia?) {
+        guard let i = albumIndex[id], let images = albums[i].formatImages else { return }
+        let gone = images.filter { format == nil || $0.format == format }
+        guard !gone.isEmpty else { return }
+        artwork.removeExtras(gone)
+        let rest = images.filter { image in !gone.contains { $0.file == image.file } }
+        albums[i].formatImages = rest.isEmpty ? nil : rest
+        scheduleSave()
+    }
+
+    /// Removes the album's back cover and disc art from the library (audio files untouched).
+    func removeExtraImages(_ id: UUID) {
+        guard let i = albumIndex[id], let images = albums[i].extraImages else { return }
+        artwork.removeExtras(images)
+        albums[i].extraImages = nil
+        scheduleSave()
+    }
+
+    /// Removes particular back/disc images (a nil disc matches disc 1).
+    func removeExtraImages(_ id: UUID, only items: [(kind: AlbumImageKind, disc: Int?)]) {
+        guard let i = albumIndex[id], let images = albums[i].extraImages, !items.isEmpty else { return }
+        let keys = Set(items.map { "\($0.kind.rawValue)\($0.kind == .back ? 0 : ($0.disc ?? 1))" })
+        let gone = images.filter { keys.contains("\($0.kind.rawValue)\($0.kind == .back ? 0 : ($0.disc ?? 1))") }
+        guard !gone.isEmpty else { return }
+        artwork.removeExtras(gone)
+        let rest = images.filter { image in !gone.contains { $0.file == image.file } }
+        albums[i].extraImages = rest.isEmpty ? nil : rest
+        scheduleSave()
+    }
+
     func removeArtwork(_ id: UUID) {
         guard let i = albumIndex[id] else { return }
         artwork.remove(file: albums[i].artworkFile)
@@ -614,6 +980,8 @@ final class LibraryStore: ObservableObject {
             albums[index].trackIDs.removeAll { removed.contains($0) }
             if albums[index].trackIDs.isEmpty {
                 artwork.remove(file: albums[index].artworkFile)
+                artwork.removeExtras(albums[index].extraImages ?? [])
+                artwork.removeExtras(albums[index].formatImages ?? [])
             }
         }
         albums.removeAll { affectedAlbums.contains($0.id) && $0.trackIDs.isEmpty }
@@ -629,6 +997,8 @@ final class LibraryStore: ObservableObject {
         var removedTracks = Set<UUID>()
         for album in removing {
             artwork.remove(file: album.artworkFile)
+            artwork.removeExtras(album.extraImages ?? [])
+            artwork.removeExtras(album.formatImages ?? [])
             for t in album.trackIDs {
                 if deleteDemoAudio, let track = tracks[t], track.isDemo { try? FileManager.default.removeItem(at: track.fileURL) }
                 tracks[t] = nil

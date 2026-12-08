@@ -32,6 +32,131 @@ queue. Your original audio file stays on disk; removing the last track removes
 the empty album. On iPad, touch and hold a track for the same action; only the
 app’s imported copy is deleted.
 
+## Save edits to your audio files (macOS)
+
+Turn on **Settings › Editing › Save album and track edits to the audio files** (or the
+**Also save changes** checkbox in Edit Album Info / Edit Track Info) and edits are
+written into the files' tags too: title, artist, album, album artist, year, genre, and
+track and disc numbers, so other apps see them. Album-wide fields are written only when
+you change them, so tracks keep their own years and genres otherwise. Values a file
+already has are left alone (a `1997-05-21` date stays when the year is 1997, and `3/12`
+keeps its `/12`), and untouched files aren't rewritten. Each file is edited as a copy
+that replaces it only after the new tags are read back and checked; artwork and other
+tags are kept. Off by default; with it off, edits stay in Cover Flow's library.
+
+## Back covers and disc art (macOS)
+
+In Cover Flow, press **F**, Option-click the centred cover, or click **Flip** under it to
+turn the record over. The back cover shows, and any CD or vinyl disc art slides out of
+the sleeve (up to three discs). Albums without a scanned back get a printed back with
+the track list. Browsing to another album turns it back over.
+
+Choose how covers turn over in **View › Turning Covers Over**, **Settings › Back Covers &
+Disc Art**, or by right-clicking the **Flip** button:
+- **Flip, with Discs Sliding Out** (the default, as above).
+- **Flip, with a Spinning Disc**: the same turn; the disc slides out and keeps turning
+  (a plain silver disc when there's no disc art). Reduce Motion keeps it still.
+- **Flip to the Back Cover Only**: the same turn, with no disc art.
+- **Open Like a Jewel Case**: the cover becomes a CD case whose lid swings open on its
+  hinge, showing the disc (disc 1's art, or a plain silver disc) in the tray and the
+  booklet on the inside of the lid: the album's first booklet page (with the page
+  count; a scan of a spread or fold-out is cropped to its left-most page, the one that
+  faces the disc in a real case) when it has a booklet, otherwise a plain page with the title. The button reads
+  **Open**/**Close**.
+
+Booklets (inserts) come from the same places as back and disc art: images named like
+`Booklet 03.jpg`, `Liner Notes 2.png` or `insert.jpg`, every image in a `Booklet` or
+`Inserts` folder (in name order), pictures tagged "Leaflet page" in the audio files, the
+**Booklet** tab of Find Artwork Online (tick **Booklet** under Look for; the Cover Art
+Archive's booklet scans, with **Use All N Pages** to take an edition's whole booklet, or
+page by page with **Add Page**), and **Choose Artwork from File › Booklet Pages…**.
+
+Back and disc art come from:
+- **Your folders**: images whose name ends in `back`, `back cover`, `inlay`, `rear` or
+  `tray`, or in `cd`, `cdart`, `disc`, `disk`, `vinyl`, `media`, `label` or `lp`
+  (optionally numbered, such as `Album - CD2.jpg` or `Disc 1 Label.png`). Cover Flow
+  looks beside the audio, in `Scans`, `Artwork`, `Covers`, `Art` or `Images` subfolders,
+  and in the album folder above a per-disc folder like `CD2`. Unnumbered disc art in a
+  disc's folder counts as that disc. Also back cover and media pictures embedded in the
+  tags. Albums already in the collection are looked through once, automatically.
+- **Online**: the Cover Art Archive (the release MusicBrainz chose for the album, then
+  other editions with back or disc scans), TheAudioDB, and fanart.tv's disc art when you
+  add a free personal API key in Settings › Back Covers & Disc Art. Cut-out disc art is
+  preferred to photos of discs unless the archive has scans of more discs.
+- **Find Artwork Online…** (album menu) opens already searching for the album (notes
+  like "(Deluxe Edition)" or "(declipped)" are left out of the search) and picks the
+  matching result. It has **Front Cover**, **Back Cover** and **Disc Art** tabs, each
+  showing the album's **current** image first, then every image found. Choose what to
+  **Look for** (front, back, disc) and which **Sources** to ask: the Cover Art Archive
+  (each edition with scans, labelled by year and country), TheAudioDB, and fanart.tv.
+  Only those are searched; sources are asked in parallel and their images appear as each
+  one answers. Click an image to replace the current one, use **Choose File…**, **Keep
+  Current**, or **Remove** a back cover or disc. Kinds the album lacks are filled in for
+  you (one disc image for a single-disc album, even if a source lists art for several
+  discs; **Add Disc** adds more); existing art is only replaced when you pick something. **Save Artwork** saves it
+  all at once. **Find Back Cover & Disc Art Online…** opens the window on the back cover
+  tab.
+- **Fill In Missing Back & Disc Art Automatically** (album menu, grid right-click, or
+  **File › Find Missing Back Covers & Disc Art** for the whole collection) does the
+  same without asking, only for what an album lacks and only for albums MusicBrainz
+  matches by title and artist.
+- **Choose Artwork from File** (album menu and grid right-click) sets the front cover,
+  back cover, or any disc's art from an image file.
+
+They are kept with the collection's artwork; the audio files aren't changed.
+**Remove Back & Disc Art** in the album panel's menu removes them.
+
+## Vinyl and cassette (macOS)
+
+The media selector in the toolbar, beside the visualizer button, shows every album as a
+**Compact Disc**, **Vinyl LP** or **Cassette**, or **Auto**. Auto reads a format from the
+album's genre tag ("Vinyl", "LP", "Cassette", "Tape", "CD"), otherwise its decade: before
+1980 vinyl, the 1980s cassette, later CD. Right-click an album's **Record**/**Cassette**
+button (or **Flip** for CDs) and use **Show This Album As** to fix one album's media.
+
+- **Vinyl:** a thin cardboard jacket (matte or gloss, worn edges, spine) with the paper
+  inner sleeve and the record peeking out. The record has micro-grooves with quiet bands
+  between tracks, a highlight that stays still while it turns, and a label cut from the
+  cover with the track list printed round it. While the album plays in the centre (or
+  with **F**) it slides out to the right and spins at 33⅓ or 45 RPM, with a slight warp.
+- **Cassette:** a clear case with the J-card, or the bare cassette. The shell (smoked,
+  white or black) has weld seams, five screws, a paper label and a window. While the
+  album plays the cassette slides out and its reels turn: the left pack empties and
+  the right one fills through the whole album, each turning at tape speed over its radius.
+
+**Settings › Analog Emulation** adds the sound, on the playing album only:
+
+| | Default | |
+|---|---|---|
+| Surface Noise / Rumble | 25 % | 20–40 Hz rumble and surface friction |
+| Dust & Scratches | 15 % | clicks and pops (up to 300 a minute) and one scratch ticking every turn |
+| Tape Hiss Level | 20 % | Type I (6–12 kHz, brightest), Type II CrO₂ or Type IV Metal |
+| Wow & Flutter | 10 % | 0.5–1.5 Hz wow up to 0.15 %, 5–12 Hz flutter up to 0.08 % |
+
+**Hands on.** Grab the playing record (it's out of its sleeve while the album plays) and
+turn it: the music follows your hand both ways, back through what has played and forward
+up to ten seconds past where you grabbed it, and plays on from wherever you let go. It
+sounds like a turntable under a DJ's hand: the pickup's output follows the speed, so a slow
+drag is quiet and dark, a fast flick is loud, and each change of direction cuts through
+silence, with the needle's grit and crackle and a little drive. The playing cassette works
+the same way: drag across its window to scrub the tape past the head (muffled when slow,
+with hiss), and the reels follow. A playing cassette gets **Rewind** and **Fast Forward**
+buttons beside Play: they latch like a deck's (click again, or Play, to stop), wind at 16×
+through the whole queue and clunk in and out. The wind is synthesized fresh each time: the
+motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack
+ticks against the shell, and now and then a guide squeals. The reels race. Playback carries on from the new place.
+
+**Format Artwork** (album menu, or right-click the Record/Cassette/Flip button) finds
+artwork from editions actually released on vinyl, cassette or CD: MusicBrainz lists the
+album's releases with their formats, and the Cover Art Archive has their scans. Pick a
+sleeve or J-card front, a back, and the record label, cassette or disc; they are shown when
+the album is displayed as that media. CDs also get TheAudioDB's and fanart.tv's disc art.
+
+Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
+volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
+playback pauses. **Enable Physical Audio FX** turns all of it off. The effects are a
+4 ms insert after the player's mixer.
+
 ## Keep media organized (macOS)
 
 By default Cover Flow plays your files where they are. To keep your music in one
@@ -357,10 +482,23 @@ that both architectures are present before signing the package.
 ## Music visualizer
 
 Click the waveform button or press **⌘3**. The default native Metal renderer has
-four styles: **Pulse**, **Aurora**, **Spectrum** and **Nebula**. It renders at the
-window’s backing resolution, with antialiased lines, layered glow and color
-mapping that preserves highlights. The High setting targets 60 fps; Balanced
-uses 30 fps. Actual performance depends on the Mac and window size.
+eight styles: **Pulse**, **Aurora** (flowing, colour-shifting curtains of light with
+rays and a reflection on still water), **Spectrum** and **Nebula**; the psychedelic
+**Kaleidoscope** (a mirrored, morphing fractal mandala with petals from the
+spectrum) and **Liquid** (melting, swirling colour with contour lines and bass
+ripples); and the spacey **Hyperspace** (stars streaking past, faster as the music
+gets louder) and **Galaxy** (a spiral galaxy whose core swells with the bass,
+with a ring of the spectrum in orbit). It renders at the window’s backing
+resolution, with antialiased lines, layered glow and color mapping that preserves
+highlights. The High setting follows the display’s refresh rate (120 Hz on
+ProMotion); Balanced uses 30 fps. Actual performance depends on the Mac and window
+size.
+
+Every style reacts to beats: kicks are detected from sudden rises in the low end
+(an adaptive threshold, so steady bass doesn't keep triggering), and each one
+punches the picture (shockwave rings, zooms, flares) and steps the colours. Motion
+runs faster in loud, busy passages and slows in quiet ones. Audio comes from each
+output cycle, about 10 ms at a time, so the picture moves with what you hear.
 
 Bass, midrange, treble and transients drive separate visual elements. The analyser
 combines stereo power after the FFT, keeps quiet recordings visible, and avoids
