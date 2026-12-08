@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CArtworkTags)
 import CArtworkTags
+#endif
 
 /// Finds back cover and disc (CD/vinyl label) art for an album at import time: image
 /// files beside the audio first, then pictures embedded in the audio file's tags.
@@ -136,6 +138,7 @@ enum ExtraArtworkReader {
     /// Back cover, media and booklet ("Leaflet Page") pictures embedded in the file's
     /// tags. Media pictures are numbered from the track's disc, pages from 1, in tag order.
     static func embeddedImages(for audio: URL, trackDisc: Int = 1) -> [Found] {
+        #if canImport(CArtworkTags)
         var pictures = [cf_picture](repeating: cf_picture(kind: 0, data: nil, size: 0), count: 24)
         let count = pictures.withUnsafeMutableBufferPointer { buffer in
             cf_artwork_read_extras(audio.path, buffer.baseAddress, buffer.count)
@@ -158,6 +161,10 @@ enum ExtraArtworkReader {
             }
         }
         return found
+        #else
+        // Without TagLib (an iOS build without native libraries) only folder images are read.
+        return []
+        #endif
     }
 
     /// Folder images win over embedded ones for the same kind and disc.

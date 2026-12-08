@@ -154,6 +154,13 @@ struct ArtworkDownloadView: View {
     @State private var sourceWork: [ArtSource: Task<Void, Never>] = [:]
     @State private var previewWork: Task<Void, Never>?
     @State private var saveWork: Task<Void, Never>?
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone (and iPhone Duo's outer display): one column that scrolls.
+    private var compact: Bool { sizeClass == .compact }
+    #else
+    private let compact = false
+    #endif
 
     init(album: Album, saveDescription: String, discCount: Int = 1, initialKind: ArtworkKind = .front,
          currentImage: ((ArtworkKind, Int?) -> URL?)? = nil,
@@ -316,33 +323,14 @@ struct ArtworkDownloadView: View {
     // MARK: Layout
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack { Text("Find Album Artwork").font(.title2.bold()); Spacer(); Button("Close") { cancelAll(); dismiss() } }
-            HStack {
-                TextField("Album title", text: $title).accessibilityLabel("Album title")
-                TextField("Artist", text: $artist).accessibilityLabel("Album artist")
-                Button("Search") { search() }.disabled(busy || title.trimmingCharacters(in: .whitespaces).isEmpty)
-            }.textFieldStyle(.roundedBorder).onSubmit { search() }
-            filters
-            HStack(alignment: .top, spacing: 18) {
-                resultList
-                chooser
+        Group {
+            if compact {
+                ScrollView { content.padding(.bottom, 20) }
+            } else {
+                content
             }
-            Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
-            HStack {
-                if saving { ProgressView().controlSize(.small); Text("Saving…").font(.callout).foregroundStyle(.secondary) }
-                Spacer()
-                Button("Cancel") { cancelAll(); dismiss() }
-                Button(plan.isEmpty ? "Done" : "Save Artwork") {
-                    if plan.isEmpty { dismiss() } else { save() }
-                }
-                    .buttonStyle(.borderedProminent).disabled(busy)
-            }
-            Text("\(saveDescription) Album search by MusicBrainz.")
-                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(24)
+        .padding(compact ? 16 : 24)
         #if os(macOS)
         .frame(width: 900, height: 680)
         #endif
@@ -364,6 +352,49 @@ struct ArtworkDownloadView: View {
         .onChange(of: [wantFront, wantBack, wantDisc, wantBooklet]) { _ in applyDefaults(); loadPreviews() }
         .onChange(of: tab) { _ in loadPreviews() }
         .onDisappear(perform: cancelAll)
+    }
+
+    @ViewBuilder private var content: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Text("Find Album Artwork").font(.title2.bold()); Spacer(); Button("Close") { cancelAll(); dismiss() } }
+            if compact {
+                TextField("Album title", text: $title).accessibilityLabel("Album title").textFieldStyle(.roundedBorder)
+                HStack {
+                    TextField("Artist", text: $artist).accessibilityLabel("Album artist").textFieldStyle(.roundedBorder)
+                    Button("Search") { search() }.disabled(busy || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } else {
+                HStack {
+                    TextField("Album title", text: $title).accessibilityLabel("Album title")
+                    TextField("Artist", text: $artist).accessibilityLabel("Album artist")
+                    Button("Search") { search() }.disabled(busy || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }.textFieldStyle(.roundedBorder).onSubmit { search() }
+            }
+            if compact {
+                ScrollView(.horizontal, showsIndicators: false) { filters }
+                resultList
+                chooser
+            } else {
+                filters
+                HStack(alignment: .top, spacing: 18) {
+                    resultList
+                    chooser
+                }
+            }
+            Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
+            HStack {
+                if saving { ProgressView().controlSize(.small); Text("Saving…").font(.callout).foregroundStyle(.secondary) }
+                Spacer()
+                Button("Cancel") { cancelAll(); dismiss() }
+                Button(plan.isEmpty ? "Done" : "Save Artwork") {
+                    if plan.isEmpty { dismiss() } else { save() }
+                }
+                    .buttonStyle(.borderedProminent).disabled(busy)
+            }
+            Text("\(saveDescription) Album search by MusicBrainz.")
+                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder private var filters: some View {
@@ -423,8 +454,8 @@ struct ArtworkDownloadView: View {
                 .disabled(saving)
             }
         }
-        .frame(width: 230)
-        .frame(minHeight: 300)
+        .frame(width: compact ? nil : 230, height: compact ? 190 : nil)
+        .frame(minHeight: compact ? 190 : 300)
     }
 
     private var chooser: some View {
@@ -435,14 +466,16 @@ struct ArtworkDownloadView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden()
             }
-            HStack(alignment: .top, spacing: 16) {
-                ZStack {
-                    ArtworkDownloadPreview(data: shownImage, circle: tab == .disc)
-                    if currentChoice == .remove {
-                        Image(systemName: "trash").font(.system(size: 34)).foregroundStyle(.secondary)
-                    }
+            let preview = ZStack {
+                ArtworkDownloadPreview(data: shownImage, circle: tab == .disc)
+                if currentChoice == .remove {
+                    Image(systemName: "trash").font(.system(size: 34)).foregroundStyle(.secondary)
                 }
-                .frame(width: 220, height: 220)
+            }
+            .frame(width: compact ? 180 : 220, height: compact ? 180 : 220)
+            let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+            layout {
+                preview.frame(maxWidth: compact ? .infinity : nil)
                 VStack(alignment: .leading, spacing: 8) {
                     if tab == .disc {
                         HStack {
