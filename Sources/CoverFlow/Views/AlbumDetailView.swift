@@ -98,15 +98,32 @@ struct AlbumDetailView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(album.title)
-                        .font(.custom("Helvetica Neue", size: 28).weight(.bold))
-                        .foregroundStyle(colors.foreground.color)
-                        .lineLimit(2).textSelection(.enabled)
+                    // The album and artist logos stand in for the names, as under the carousel.
+                    Group {
+                        if let logo = album.shownAlbumLogo {
+                            ArtistLogoView(logo: logo, height: 44, alignment: .leading)
+                                .accessibilityLabel(album.title)
+                                .help("\(album.title) logo. Right-click to show the title instead.")
+                        } else {
+                            Text(album.title)
+                                .font(.custom("Helvetica Neue", size: 28).weight(.bold))
+                                .foregroundStyle(colors.foreground.color)
+                                .lineLimit(2).textSelection(.enabled)
+                        }
+                    }
+                    .contextMenu { ArtistLogoMenuItems(album: album) }
                     HStack(spacing: 8) {
-                        Text(album.artist).font(.custom("Helvetica Neue", size: 17))
+                        if let logo = album.shownArtistLogo {
+                            ArtistLogoView(logo: logo, height: 26, alignment: .leading)
+                                .accessibilityLabel(album.artist)
+                                .help("\(album.artist) logo. Right-click to show the name instead.")
+                        } else {
+                            Text(album.artist).font(.custom("Helvetica Neue", size: 17))
+                        }
                         if album.isDemo { DemoChip() }
                     }
                     .foregroundStyle(colors.accent.color)
+                    .contextMenu { ArtistLogoMenuItems(album: album) }
                     Text(metadataLine(album))
                         .font(.custom("Helvetica Neue", size: 12))
                         .foregroundStyle(colors.secondary.color)
