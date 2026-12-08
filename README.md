@@ -146,13 +146,32 @@ through the whole queue and clunk in and out. The wind is synthesized fresh each
 motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack
 ticks against the shell, and now and then a guide squeals. The reels race. Playback carries on from the new place.
 
-**Format Artwork** (album menu, or right-click the Record/Cassette/Flip button) finds
-artwork from editions actually released on vinyl, cassette or CD: MusicBrainz lists the
-album's releases with their formats, and the Cover Art Archive has their scans. Pick a
-sleeve or J-card front, a back, and the record label, cassette or disc; they are shown when
-the album is displayed as that media. CDs also get TheAudioDB's and fanart.tv's disc art.
+**Flip** (F or Option-click) turns a record sleeve or cassette case over to its back, as a
+CD does: the edition's own back from Find Artwork Online when there is one, otherwise the
+album's. **Record** and **Cassette** slide the record out of its sleeve or the tape out of
+its case, or back in, on their own (a cassette without its case flips to side B instead).
 
-Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
+**Find Artwork Online…** (album menu) has CD, Vinyl and Cassette tabs at the top and opens
+on the media the album is shown as. Vinyl and cassette work just like CD, with the same
+search, previews and picks: choose a sleeve or J-card, a back, and the record label or
+tape. Only images of releases actually issued on that media are offered, never the CD's
+art: scans from the Cover Art Archive (MusicBrainz lists each release's formats) and, with a
+free Discogs personal access token in Settings, photos of releases Discogs catalogues as
+vinyl or cassette (Discogs doesn't label its other photos, so each is offered as a back and
+as a label or tape for you to pick). TheAudioDB and fanart.tv don't say which release their
+art shows, so they're off for editions. This application uses Discogs' API but is not
+affiliated with, sponsored or endorsed by Discogs. Edition artwork is kept apart from the album's own and shown when the album is
+displayed as that media.
+
+The two sound like themselves, not just CD plus noise. **Vinyl** gets a moving-magnet
+cartridge's tone (a little warmth and air, nothing above 18.5 kHz), bass cut to mono below
+150 Hz with slight crosstalk as records are, a trace of second-harmonic groove distortion,
+and the slow once-a-turn pitch sway of a slightly warped pressing (±0.07 % at 33⅓ or 45).
+**Cassettes** get the playback head's bump around 65 Hz, treble that saturates before the
+rest (emphasised into the tape and back out, so loud cymbals compress), a roll-off that
+depends on the tape (Type I from 11 kHz, Type II 14 kHz, Type IV 16.5 kHz), a head a hair off
+azimuth, random wow and flutter, and, on worn tape, brief dropouts where the treble
+fades for a moment. Noise follows the
 volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
 playback pauses. **Enable Physical Audio FX** turns all of it off. The effects are a
 4 ms insert after the player's mixer.
@@ -536,6 +555,78 @@ Search metadata goes to [LRCLIB](https://lrclib.net/docs) or
 [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API). Audio files
 are not uploaded. Coverage and lyric timing depend on the selected recording.
 
+## Cover Flow themes
+
+Choose a theme for the Cover Flow carousel from the palette button in the toolbar,
+**View › Cover Flow Theme**, or Settings, or press **T** in Cover Flow to step through
+them (⇧T goes back). Grid view keeps the standard look.
+
+- **Standard** follows the app theme with a quiet tint from the album you're browsing.
+- **Responsive** takes its background, text and control colors from the album in the
+  centre and changes as you browse.
+- **Midnight, Paper, Ember, Ocean, Forest and Rose** are fixed color themes.
+- **Sleek, Minimal and Realistic** stand your records, CDs and tapes on a shelf so the
+  carousel looks like a physical collection: a glossy black shelf with a deep reflection,
+  a plain white shelf with no reflection or texture, or a lamp-lit walnut shelf against a
+  plaster wall. Side covers stand on the shelf too.
+
+Text and controls keep readable contrast in every theme, and the window switches to light
+or dark to match the theme.
+
+## Spines
+
+**Spines** (the third browse button, or ⌘6) shows the collection as it looks on a rack:
+every album is a spine standing on a shelf, in the current sort order. CDs show jewel-case
+spines with a sliver of the cover at the top; albums shown as vinyl or cassettes (from the
+toolbar's media choice or the album's own) get thin record-jacket or tape-case spines.
+Hover pulls a spine forward, click shows its tracks, Shift- and Command-click select, ←/→
+move along the shelf, and the playing album is marked. Resize the spines with the slider in the corner, a pinch, or
+⌘+ / ⌘− (⌘0 resets); the size is remembered. The Cover Flow theme dresses the
+shelves too, so Realistic gives you walnut shelves and Sleek glossy black ones.
+
+### Real spines
+
+**Find Artwork Online** has a **Spine** tab: spine scans from the Cover Art Archive (the
+chosen release and other editions) and TheAudioDB. Pick one and the Spines view shows the
+real printed spine instead of a drawn one. Vinyl and cassette editions keep spines of their
+own (switch the edition at the top of the window), and the album panel's … menu has
+**Find Spine Online…** to open straight on that tab.
+
+### Find Artwork Automatically
+
+Select several albums (or none, for the whole collection) and choose **File › Find Artwork
+Automatically…**, **Find Artwork…** in the selection bar, or the item in an album's context
+menu. Tick the kinds of art to fetch: front and back covers, spines, disc art, vinyl and
+cassette edition art, artist logos, and album logos cut from the cover. Cover Flow finds each
+album on MusicBrainz and saves its best pick of each kind, the same pick Find Artwork Online
+would start with; progress shows in the status banner. Missing art is filled in and what the
+albums already have is kept, unless you tick **Replace art the albums already have**. Your
+ticks are remembered.
+
+## Cover Lettering
+
+Turn on **View › Cover Lettering** (⇧⌘K, or Settings › Appearance) and the title and artist
+under the Cover Flow carousel are set in the type of the album's own cover. Cover Flow reads
+the cover's text, finds the title and artist on it, and compares the shape of that lettering
+with the same words set in about a hundred fonts that ship with macOS (grotesques,
+geometrics, condensed display faces, Didone and slab serifs, typewriters, scripts), keeping
+the closest. Capitals on the cover stay capitals. Hover the title to see which font was
+matched and from what. Covers without readable lettering keep the usual serif; each cover is
+read once, and again only when its artwork changes. Spines use the same font.
+
+### Artist and album logos
+
+Right-click the artist's name under the carousel (or use an album's context or … menu) and
+choose **Use Artist Logo…** to swap the name for the artist's logo, from TheAudioDB and, with a
+free fanart.tv key, fanart.tv's HD logos, or from a file. The logo is used on every album by
+that artist. **Show Artist Name** switches back on demand and **Show Artist Logo** brings it
+back; the logo is kept until you remove it.
+
+**Use Album Logo…** does the same for the title: Cover Flow cuts the title's own lettering
+out of the front cover (background removed, ink in its own colours) and shows it in place of
+the title, or you can choose an image file. **Show Album Title** / **Show Album Logo** switch
+between them.
+
 ## Immersive artwork scenes
 
 In **Album View → Immersive**, artwork now extends across the viewing area.
@@ -642,11 +733,12 @@ Last.fm is optional: connecting sends track metadata and listening timestamps to
 | ⌥⌘→ / ⌥⌘← | Skip ±10 s |
 | ⌘↑ / ⌘↓ / ⌥⌘↓ | Volume up / down / mute |
 | ⌃⌘S / ⌃⌘R | Shuffle / repeat |
-| ⌘1 / ⌘2 | Cover Flow / Grid |
+| ⌘1 / ⌘2 / ⌘6 | Cover Flow / Grid / Spines |
 | ⌘3 / ⌘4 / ⌘F | Music visualizer / lyrics / search music |
 | ⌘U / ⌘L | Queue / show playing album |
 | ⇧⌘A | Album View; ⌥⌘1/2/3 Compact / Large / Immersive |
 | In Album View | Space, ←/→, 1/2/3 sizes, F artwork focus, Esc exit Immersive / close |
+| In Cover Flow | T / ⇧T next / previous theme |
 
 ## Brand assets
 

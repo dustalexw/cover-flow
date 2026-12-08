@@ -210,6 +210,35 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertEqual(Double(quiet[24_000...].map { abs($0) }.max() ?? 0), 0.1, accuracy: 0.003)
     }
 
+    func testVinylAndTapeSoundDifferent() {
+        // Vinyl: bass in mono (a 50 Hz side signal mostly gone), the mid nearly untouched.
+        let fs = 48_000.0
+        let record = AnalogDSP()
+        record.apply(AnalogFXParameters(vinylColor: 1))
+        let side = run(record, seconds: 1) { Float(sin(2 * Double.pi * 50 * Double($0) / fs)) * 0.3 }
+        let sideOut = zip(side.left, side.right).map { ($0 - $1) * 0.5 }
+        let plain = AnalogDSP()
+        plain.apply(AnalogFXParameters())
+        let reference = run(plain, seconds: 1) { Float(sin(2 * Double.pi * 50 * Double($0) / fs)) * 0.3 }.left
+        XCTAssertLessThan(rmsDB(sideOut[24_000...]), rmsDB(reference[24_000...]) - 10, "bass is cut to mono")
+        let mono = AnalogDSP()
+        mono.apply(AnalogFXParameters(vinylColor: 1))
+        let mid = run(mono, seconds: 1) { Float(sin(2 * Double.pi * 1_000 * Double($0) / fs)) * 0.3 }.left
+        XCTAssertEqual(rmsDB(mid[24_000...]), rmsDB(reference[24_000...]), accuracy: 2.5)
+
+        // Tape: ferric tape loses the top end that metal keeps.
+        func top(_ type: TapeType) -> Double {
+            let dsp = AnalogDSP()
+            dsp.apply(AnalogFXParameters(tapeType: type, tapeColor: 1))
+            return rmsDB(run(dsp, seconds: 0.5) { Float(sin(2 * Double.pi * 14_000 * Double($0) / fs)) * 0.05 }.left[12_000...])
+        }
+        XCTAssertLessThan(top(.typeI), top(.typeIV) - 2)
+        // And the two never colour a CD.
+        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .cd, playing: true, volume: 1).vinylColor, 0)
+        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: true, volume: 1).vinylColor, 1)
+        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .cassette, playing: true, volume: 1).vinylColor, 0)
+    }
+
     // MARK: Cassette reels
 
     func testReelsTradeTapeAndTurnAtTapeSpeed() {
@@ -418,6 +447,41 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertEqual(try MusicLookupClient.parseFormatEditions(Data(json.utf8), format: .cassette).map(\.id), ["bbb"])
         XCTAssertEqual(try MusicLookupClient.parseFormatEditions(Data(json.utf8), format: .cd).map(\.id), ["eee"])
         XCTAssertThrowsError(try MusicLookupClient.parseFormatEditions(Data("nope".utf8), format: .vinyl))
+    }
+
+    func testDiscogsReleasesAndPhotos() throws {
+        let search = """
+        {"results": [
+          {"id": 11, "type": "release", "year": "1985", "country": "US", "format": ["Cassette", "Album"], "cover_image": "https://st.discogs.com/images/spacer.gif"},
+          {"id": 22, "type": "master", "year": "1984"},
+          {"id": 33, "type": "release", "year": "1984", "country": "UK", "format": ["Cassette"], "cover_image": "https://i.discogs.com/a.jpg"}
+        ]}
+        """
+        let releases = try MusicLookupClient.parseDiscogsSearch(Data(search.utf8))
+        XCTAssertEqual(releases.map(\.id), [33, 11], "pictured releases first, masters left out")
+        XCTAssertEqual(releases.last?.label, "1985 · US · Cassette, Album")
+        let url = MusicLookupClient.discogsSearchURL(title: "Geogaddi", artist: "Boards of Canada", format: .cassette)
+        XCTAssertTrue(url.absoluteString.contains("format=Cassette"))
+        XCTAssertTrue(url.absoluteString.contains("type=release"))
+
+        let release = """
+        {"images": [
+          {"type": "primary", "uri": "https://i.discogs.com/front.jpg", "uri150": "https://i.discogs.com/front-150.jpg"},
+          {"type": "secondary", "uri": "https://i.discogs.com/other.jpg", "uri150": "https://i.discogs.com/other-150.jpg"},
+          {"type": "secondary", "uri": "https://evil.example/x.jpg"}
+        ]}
+        """
+        let photos = try MusicLookupClient.parseDiscogsRelease(Data(release.utf8), label: "1984 · UK")
+        XCTAssertEqual(photos.filter { $0.kind == .front }.map(\.url.absoluteString), ["https://i.discogs.com/front.jpg"])
+        // An unlabelled photo is offered as both, kept apart, and never picked for you.
+        XCTAssertEqual(photos.filter { $0.kind == .back }.count, 1)
+        XCTAssertEqual(photos.filter { $0.kind == .disc }.count, 1)
+        XCTAssertEqual(Set(photos.map(\.url)).count, photos.count)
+        XCTAssertTrue(photos.allSatisfy { $0.source == .discogs && $0.url.host == "i.discogs.com" })
+        let picks = MusicLookupClient.defaultChoices(photos)
+        XCTAssertEqual(picks.front?.source, .discogs)
+        XCTAssertNil(picks.back)
+        XCTAssertTrue(picks.discs.isEmpty)
     }
 
     func testEditionArtworkIsKeptApartFromDiscArtAndDecodesOldLibraries() throws {

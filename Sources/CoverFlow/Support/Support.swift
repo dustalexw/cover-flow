@@ -118,6 +118,7 @@ struct PillButtonStyle: ButtonStyle {
         let prominent: Bool
         @Environment(\.colorScheme) private var scheme
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.themeAccent) private var themeAccent
         @State private var hover = false
 
         var body: some View {
@@ -125,10 +126,10 @@ struct PillButtonStyle: ButtonStyle {
                 .font(.system(size: 13, weight: .semibold))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .foregroundStyle(prominent ? Palette.onAccent(scheme) : Color.primary)
+                .foregroundStyle(prominent ? Palette.onAccent(scheme, themeAccent) : Color.primary)
                 .background(
                     Capsule().fill(prominent
-                                   ? AnyShapeStyle(Palette.accent(scheme).opacity(hover ? 1 : 0.9))
+                                   ? AnyShapeStyle(Palette.accent(scheme, themeAccent).opacity(hover ? 1 : 0.9))
                                    : AnyShapeStyle(hover ? Palette.raisedHover(scheme) : Palette.raised(scheme)))
                 )
                 .overlay(Capsule().strokeBorder(Palette.hairline(scheme), lineWidth: prominent ? 0 : 1))
@@ -157,16 +158,18 @@ struct IconButtonStyle: ButtonStyle {
         let prominent: Bool
         @Environment(\.colorScheme) private var scheme
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.themeAccent) private var themeAccent
         @State private var hover = false
 
         var body: some View {
             configuration.label
                 .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(prominent ? Palette.onAccent(scheme) : (active ? Palette.accent(scheme) : Color.primary.opacity(0.88)))
+                .foregroundStyle(prominent ? Palette.onAccent(scheme, themeAccent)
+                                 : (active ? Palette.accent(scheme, themeAccent) : Color.primary.opacity(0.88)))
                 .frame(width: size, height: size)
                 .background(
                     Circle().fill(prominent
-                                  ? AnyShapeStyle(Palette.accent(scheme).opacity(hover ? 1 : 0.92))
+                                  ? AnyShapeStyle(Palette.accent(scheme, themeAccent).opacity(hover ? 1 : 0.92))
                                   : AnyShapeStyle(hover ? Palette.raisedHover(scheme) : Color.clear))
                 )
                 .scaleEffect(configuration.isPressed ? 0.92 : 1)

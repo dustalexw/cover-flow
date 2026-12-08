@@ -200,8 +200,13 @@ struct AlbumContextMenu: View {
         Button("Colors & Scene…") { state.appearanceAlbum = IDRef(id: album.id) }
         if selectionAlbums.count <= 1 {
             CustomArtworkMenu(album: album)
+            ArtistLogoMenuItems(album: album)
         }
         if selectionAlbums.contains(where: { !$0.isDemo }) {
+            Button(selectionAlbums.count > 1 ? "Find Artwork Automatically for \(selectionAlbums.count) Albums…" : "Find Artwork Automatically…") {
+                state.autoArtwork = AutoArtworkRequest(albumIDs: selectionAlbums.filter { !$0.isDemo }.map(\.id))
+            }
+            .disabled(library.importProgress != nil)
             Button("Fill In Missing Back & Disc Art Automatically") {
                 library.findExtraArt(selectionAlbums.map(\.id))
             }

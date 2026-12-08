@@ -51,6 +51,7 @@ struct SeekBar: View {
     var compact = false
     @EnvironmentObject private var player: PlayerEngine
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.themeAccent) private var themeAccent
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
 
@@ -76,7 +77,7 @@ struct SeekBar: View {
                        }
                    })
                 .controlSize(.mini)
-                .tint(Palette.accent(scheme))
+                .tint(Palette.accent(scheme, themeAccent))
                 .disabled(!player.hasTrack)
                 .accessibilityLabel("Playback position")
                 .accessibilityValue("\(formatTime(shown)) of \(formatTime(player.duration))")
@@ -92,6 +93,7 @@ struct VolumeControl: View {
     var showSlider = true
     @EnvironmentObject private var player: PlayerEngine
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.themeAccent) private var themeAccent
 
     var body: some View {
         HStack(spacing: 6) {
@@ -102,7 +104,7 @@ struct VolumeControl: View {
             if showSlider {
                 Slider(value: $player.volume, in: 0...1)
                     .controlSize(.mini)
-                    .tint(Palette.accent(scheme))
+                    .tint(Palette.accent(scheme, themeAccent))
                     .frame(width: 92)
                     .opacity(player.isMuted ? 0.45 : 1)
                     .accessibilityLabel("Volume")

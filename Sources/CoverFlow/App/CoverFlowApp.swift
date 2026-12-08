@@ -24,6 +24,14 @@ final class AppState: ObservableObject {
     @Published var detailAlbum: IDRef?
     @Published var editAlbum: IDRef?
     @Published var appearanceAlbum: IDRef?
+    /// The album whose artist logo is being chosen.
+    @Published var artistLogoAlbum: IDRef?
+    /// The album whose title logo is being chosen.
+    @Published var albumLogoAlbum: IDRef?
+    /// Albums Find Artwork Automatically is being set up for.
+    @Published var autoArtwork: AutoArtworkRequest?
+    /// The saved spine being cropped again.
+    @Published var spineCrop: SpineCropRequest?
     @Published var showQueue: Bool {
         didSet { UserDefaults.standard.set(showQueue, forKey: "showQueue") }
     }
@@ -195,6 +203,8 @@ struct AppCommands: Commands {
     @ObservedObject var library: LibraryStore
     @ObservedObject var albumView: AlbumViewController
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
+    @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
+    @AppStorage(CoverLetteringMatcher.defaultsKey) private var coverLettering = false
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -206,6 +216,11 @@ struct AppCommands: Commands {
                 .keyboardShortcut("o")
             Button("Find Missing Back Covers & Disc Art") {
                 library.findExtraArt(library.albums.filter { library.needsExtraArt($0) }.map(\.id))
+            }
+            .disabled(library.importProgress != nil || library.albums.allSatisfy { $0.isDemo })
+            Button(state.selection.ids.isEmpty ? "Find Artwork Automatically…" : "Find Artwork Automatically for Selection…") {
+                let ids = state.selection.ids.isEmpty ? library.albums.map(\.id) : Array(state.selection.ids)
+                state.autoArtwork = AutoArtworkRequest(albumIDs: ids)
             }
             .disabled(library.importProgress != nil || library.albums.allSatisfy { $0.isDemo })
             Divider()
@@ -220,6 +235,8 @@ struct AppCommands: Commands {
                 .keyboardShortcut("1")
             Button("Grid") { state.browseMode = .grid }
                 .keyboardShortcut("2")
+            Button("Spines") { state.browseMode = .spines }
+                .keyboardShortcut("6")
             Button("Music Visualizer") { AppEnvironment.shared.visualizer.show() }
                 .keyboardShortcut("3")
             Button("Lyrics") { AppEnvironment.shared.lyricsWindow.show() }
@@ -254,6 +271,13 @@ struct AppCommands: Commands {
                 Button("Large") { albumView.apply(.large) }.keyboardShortcut("2", modifiers: [.command, .option])
                 Button("Immersive") { albumView.apply(.immersive) }.keyboardShortcut("3", modifiers: [.command, .option])
             }
+            Menu("Cover Flow Theme") {
+                CoverFlowThemePicker(theme: $coverFlowTheme)
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+            }
+            Toggle("Cover Lettering", isOn: $coverLettering)
+                .keyboardShortcut("k", modifiers: [.command, .shift])
             Divider()
         }
 

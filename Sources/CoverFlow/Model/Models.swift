@@ -53,6 +53,22 @@ struct Album: Identifiable, Codable, Hashable {
     /// record label, tape or disc. A separate optional list, so older libraries (and older
     /// versions of the app) read the file unchanged.
     var formatImages: [AlbumImage]? = nil
+    /// Spine scans: the album's own (format `.cd`) and its vinyl or cassette editions'.
+    /// A list of its own, so older versions of the app read the file unchanged.
+    var spineImages: [AlbumImage]? = nil
+    /// The typefaces matched to the lettering on the front cover (Cover Lettering).
+    var lettering: CoverLettering? = nil
+    /// The artist's logo, shown in place of the artist's name unless hidden.
+    var artistLogo: AlbumImage? = nil
+    /// The logo is kept but the name is shown (Show Artist Name).
+    var hidesArtistLogo: Bool? = nil
+    /// The logo to show instead of the artist's name, if any.
+    var shownArtistLogo: AlbumImage? { hidesArtistLogo == true ? nil : artistLogo }
+    /// The album's title as a logo (cut from the cover or a file), shown in place of the
+    /// title unless hidden.
+    var albumLogo: AlbumImage? = nil
+    var hidesAlbumLogo: Bool? = nil
+    var shownAlbumLogo: AlbumImage? { hidesAlbumLogo == true ? nil : albumLogo }
 
     /// An edition's front, back or medium (`.disc`) image.
     func formatImage(_ media: PhysicalMedia, _ kind: AlbumImageKind) -> AlbumImage? {
@@ -60,6 +76,12 @@ struct Album: Identifiable, Codable, Hashable {
     }
 
     var backImage: AlbumImage? { extraImages?.first { $0.kind == .back } }
+    /// The spine scan for an album shown as `media`: a vinyl or cassette edition's own,
+    /// otherwise the album's (CD) spine.
+    func spineImage(for media: PhysicalMedia) -> AlbumImage? {
+        let format: PhysicalMedia = media == .vinyl || media == .cassette ? media : .cd
+        return spineImages?.first { $0.format == format }
+    }
     /// Disc art in disc order (disc 1 first).
     var discImages: [AlbumImage] {
         let own = (extraImages ?? []).filter { $0.kind == .disc }
@@ -84,8 +106,32 @@ struct Album: Identifiable, Codable, Hashable {
 
 enum AlbumImageKind: String, Codable, Hashable, Sendable {
     /// The back cover, a disc (CD/vinyl label), or a page of the booklet (insert).
-    /// `front` is only used for an edition's own front (see Album.formatImages).
-    case back, disc, booklet, front
+    /// `front` is only used for an edition's own front (see Album.formatImages), and
+    /// `spine` only in Album.spineImages, and `logo` only in Album.artistLogo and albumLogo.
+    case back, disc, booklet, front, spine, logo
+}
+
+/// The typefaces that look most like the title and artist lettering on an album's front
+/// cover, found by reading the cover's text and comparing it with installed fonts.
+struct CoverLettering: Codable, Hashable, Sendable {
+    /// The artwork it was matched from; a new cover is matched again.
+    var artworkVersion: Int
+    /// Nil when the cover has no lettering close enough to a font to use.
+    var title: LetteringFont?
+    var artist: LetteringFont?
+}
+
+struct LetteringFont: Codable, Hashable, Sendable {
+    /// PostScript name of the installed font.
+    var fontName: String
+    /// Name shown to people, like "Futura Condensed ExtraBold".
+    var displayName: String
+    /// The cover sets it in capitals.
+    var uppercase: Bool
+    /// How closely the font's shapes match the cover, 0…1.
+    var similarity: Double
+    /// The text on the cover it was matched from.
+    var coverText: String
 }
 
 /// An extra picture of the record: its back cover or a disc label. Stored next to the
@@ -182,6 +228,8 @@ enum SortOrder: String, CaseIterable, Identifiable {
 
 enum BrowseMode: String, CaseIterable, Identifiable {
     case coverFlow, grid
+    /// Albums as spines on shelves, like a CD rack.
+    case spines
     var id: String { rawValue }
 }
 

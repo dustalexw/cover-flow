@@ -111,17 +111,32 @@ struct ArtworkDownloadView: View {
     let onUse: (Data) async throws -> Void
     var onUseExtras: (([ExtraImage]) async throws -> Void)? = nil
     var onRemoveExtras: (([(kind: AlbumImageKind, disc: Int?)]) async -> Void)? = nil
+    /// Vinyl and cassette edition artwork, kept apart from the CD's: saves (images to
+    /// use, kinds to remove) for the edition picked at the top.
+    var onUseEdition: ((PhysicalMedia, [ExtraImage], [AlbumImageKind]) async throws -> Void)? = nil
+    /// Where the album's current edition image of a kind is stored, to show it.
+    var currentEditionImage: ((PhysicalMedia, AlbumImageKind) -> URL?)? = nil
+    /// Saves (or, with nil, removes) the spine of the album (`.cd`) or of an edition.
+    /// Without it no spines are offered.
+    var onUseSpine: ((PhysicalMedia, Data?) async throws -> Void)? = nil
+    /// Where the album's (`.cd`) or an edition's current spine is stored, to show it.
+    var currentSpineImage: ((PhysicalMedia) -> URL?)? = nil
     @Environment(\.dismiss) private var dismiss
     @AppStorage(ExtraArtSettings.fanartKeyDefaultsKey) private var fanartKey = ""
     @AppStorage("artworkDownload.wantFront") private var wantFront = true
     @AppStorage("artworkDownload.wantBack") private var wantBack = true
+    @AppStorage("artworkDownload.wantSpine") private var wantSpine = true
     @AppStorage("artworkDownload.wantDisc") private var wantDisc = true
     @AppStorage("artworkDownload.wantBooklet") private var wantBooklet = false
     @AppStorage("artworkDownload.useArchive") private var useArchive = true
     @AppStorage("artworkDownload.useAudioDB") private var useAudioDB = true
     @AppStorage("artworkDownload.useFanart") private var useFanart = true
+    @AppStorage("artworkDownload.useDiscogs") private var useDiscogs = true
+    @AppStorage(ExtraArtSettings.discogsTokenDefaultsKey) private var discogsToken = ""
     @State private var title: String
     @State private var artist: String
+    /// CD (the album's own artwork), or a vinyl or cassette edition's.
+    @State private var format: PhysicalMedia
     @State private var results: [ArtworkMatch] = []
     @State private var selected: ArtworkMatch?
     /// Each source's images for the selected album, as they arrive.
@@ -134,6 +149,12 @@ struct ArtworkDownloadView: View {
     @State private var current: [String: Data] = [:]
     @State private var front: Choice = .keep
     @State private var back: Choice = .keep
+    @State private var spine: Choice = .keep
+    /// The part of the chosen spine image to keep (normalized, top-left origin); nil
+    /// keeps all of it. Set to the right-hand strip for a back cover.
+    @State private var spineCrop: CGRect?
+    /// Full-size images for the crop editor (previews are too small to crop from).
+    @State private var cropSources: [URL: Data] = [:]
     @State private var discs: [Int: Choice] = [:]
     /// Booklet pages by page number.
     @State private var pages: [Int: Choice] = [:]
@@ -159,23 +180,50 @@ struct ArtworkDownloadView: View {
          currentImage: ((ArtworkKind, Int?) -> URL?)? = nil,
          onUse: @escaping (Data) async throws -> Void,
          onUseExtras: (([ExtraImage]) async throws -> Void)? = nil,
-         onRemoveExtras: (([(kind: AlbumImageKind, disc: Int?)]) async -> Void)? = nil) {
+         onRemoveExtras: (([(kind: AlbumImageKind, disc: Int?)]) async -> Void)? = nil,
+         initialFormat: PhysicalMedia = .cd,
+         onUseEdition: ((PhysicalMedia, [ExtraImage], [AlbumImageKind]) async throws -> Void)? = nil,
+         currentEditionImage: ((PhysicalMedia, AlbumImageKind) -> URL?)? = nil,
+         onUseSpine: ((PhysicalMedia, Data?) async throws -> Void)? = nil,
+         currentSpineImage: ((PhysicalMedia) -> URL?)? = nil) {
         self.album = album; self.saveDescription = saveDescription; self.discCount = max(1, discCount)
         self.currentImage = currentImage
         self.onUse = onUse; self.onUseExtras = onUseExtras; self.onRemoveExtras = onRemoveExtras
+        self.onUseEdition = onUseEdition; self.currentEditionImage = currentEditionImage
+        self.onUseSpine = onUseSpine; self.currentSpineImage = currentSpineImage
+        _format = State(initialValue: onUseEdition != nil && (initialFormat == .vinyl || initialFormat == .cassette) ? initialFormat : .cd)
         _title = State(initialValue: MusicLookupClient.searchTitle(album.title)); _artist = State(initialValue: album.artist)
         _tab = State(initialValue: onUseExtras == nil ? .front : initialKind)
     }
 
     // MARK: What to look for
 
-    private var kinds: [ArtworkKind] { onUseExtras == nil ? [.front] : ArtworkKind.allCases }
+    /// Looking for a vinyl or cassette edition's artwork rather than the album's own.
+    private var isEdition: Bool { format == .vinyl || format == .cassette }
+    private var kinds: [ArtworkKind] {
+        let list: [ArtworkKind] = isEdition ? [.front, .back, .spine, .disc] : onUseExtras == nil ? [.front] : ArtworkKind.allCases
+        return onUseSpine == nil ? list.filter { $0 != .spine } : list
+    }
+    /// The spine being looked for: the edition's, or the album's own (kept as the CD's).
+    private var spineFormat: PhysicalMedia { isEdition ? format : .cd }
+    /// One record or tape per edition; the CD's own discs otherwise.
+    private var slotCount: Int { isEdition ? 1 : discCount }
+    private func label(_ kind: ArtworkKind) -> String {
+        switch (format, kind) {
+        case (.vinyl, .front): return "Sleeve"
+        case (.vinyl, .disc): return "Record Label"
+        case (.cassette, .front): return "J-Card"
+        case (.cassette, .disc): return "Tape"
+        default: return kind.label
+        }
+    }
     private func wants(_ kind: ArtworkKind) -> Bool {
         guard kinds.contains(kind) else { return false }
         if kinds.count == 1 { return true }
         switch kind {
         case .front: return wantFront
         case .back: return wantBack
+        case .spine: return wantSpine
         case .disc: return wantDisc
         case .booklet: return wantBooklet
         }
@@ -183,23 +231,31 @@ struct ArtworkDownloadView: View {
     private var sources: [ArtSource] {
         var list: [ArtSource] = []
         if useArchive { list.append(.coverArtArchive) }
+        let discogs = useDiscogs && !discogsToken.trimmingCharacters(in: .whitespaces).isEmpty
+        if discogs { list.append(.discogs) }
+        // Only the archive and Discogs know which release (and so which media) an image shows.
+        if isEdition { return list }
         if useAudioDB { list.append(.theAudioDB) }
         if useFanart && !fanartKey.trimmingCharacters(in: .whitespaces).isEmpty { list.append(.fanartTV) }
         return list
     }
     /// Other archive editions are only worth the requests for back, disc and booklet art.
-    private var needsEditions: Bool { wants(.back) || wants(.disc) || wants(.booklet) }
+    private var needsEditions: Bool { wants(.back) || wants(.spine) || wants(.disc) || wants(.booklet) }
     private var busy: Bool { searching || saving }
 
     /// Images from the sources that are on, for the kinds you want, without duplicates.
     private var candidates: [ArtCandidate] {
         var seen = Set<URL>()
-        return sources.flatMap { found[$0] ?? [] }.filter { wants($0.kind) && seen.insert($0.url).inserted }
+        let all = sources.flatMap { found[$0] ?? [] }
+        // Back covers are offered as spines too, to crop the spine from their edge.
+        let backs = kinds.contains(.spine) && wants(.spine) ? all.compactMap(\.asSpineFromBack) : []
+        return (all + backs).filter { wants($0.kind) && seen.insert($0.url).inserted }
     }
 
     /// The album's discs, plus any that already have art or a choice, plus ones added
     /// with Add Disc. A single-disc album gets one slot, whatever the sources list.
     private var discSlots: [Int] {
+        if isEdition { return [1] }
         let have = album.discImages.compactMap(\.disc).max() ?? 1
         let chosen = discs.filter { $0.value != .keep }.keys.max() ?? 1
         return Array(1...min(20, max(discCount, have, chosen, addedDiscs)))
@@ -218,14 +274,17 @@ struct ArtworkDownloadView: View {
     private var selectedNumber: Int? { tab == .disc ? disc : tab == .booklet ? page : nil }
 
     private func key(_ kind: ArtworkKind, _ number: Int?) -> String {
-        kind == .disc || kind == .booklet ? "\(kind.rawValue)\(number ?? 1)" : kind.rawValue
+        (isEdition ? format.rawValue + "." : "") + (kind == .disc || kind == .booklet ? "\(kind.rawValue)\(number ?? 1)" : kind.rawValue)
     }
     private var currentKey: String { key(tab, selectedNumber) }
 
     private func hasCurrent(_ kind: ArtworkKind, _ disc: Int?) -> Bool {
+        if kind == .spine { return album.spineImage(for: spineFormat) != nil }
+        if isEdition { return album.formatImage(format, kind.editionKind) != nil }
         switch kind {
         case .front: return album.hasArtwork
         case .back: return album.backImage != nil
+        case .spine: return album.spineImage(for: .cd) != nil
         case .disc: return album.discImages.contains { ($0.disc ?? 1) == (disc ?? 1) }
         case .booklet: return album.bookletPages.contains { ($0.disc ?? 1) == (disc ?? 1) }
         }
@@ -235,6 +294,7 @@ struct ArtworkDownloadView: View {
         switch kind {
         case .front: return front
         case .back: return back
+        case .spine: return spine
         case .disc: return discs[disc ?? 1] ?? .keep
         case .booklet: return pages[disc ?? 1] ?? .keep
         }
@@ -244,6 +304,7 @@ struct ArtworkDownloadView: View {
         switch kind {
         case .front: front = value
         case .back: back = value
+        case .spine: spine = value
         case .disc: discs[disc ?? 1] = value
         case .booklet: pages[disc ?? 1] = value
         }
@@ -263,9 +324,17 @@ struct ArtworkDownloadView: View {
     /// Everything that will change, in order: front, back, then discs.
     private var plan: [(kind: ArtworkKind, disc: Int?, choice: Choice)] {
         var result: [(kind: ArtworkKind, disc: Int?, choice: Choice)] = []
+        if isEdition {
+            if front != .keep { result.append((.front, nil, front)) }
+            if back != .keep { result.append((.back, nil, back)) }
+            if spine != .keep && onUseSpine != nil { result.append((.spine, nil, spine)) }
+            if let choice = discs[1], choice != .keep { result.append((.disc, 1, choice)) }
+            return result
+        }
         if front != .keep && front != .remove { result.append((.front, nil, front)) }
         if onUseExtras != nil {
             if back != .keep { result.append((.back, nil, back)) }
+            if spine != .keep && onUseSpine != nil { result.append((.spine, nil, spine)) }
             for number in discs.keys.sorted() where discs[number] != .keep { result.append((.disc, number, discs[number]!)) }
             for number in pages.keys.sorted() where pages[number] != .keep { result.append((.booklet, number, pages[number]!)) }
         }
@@ -277,9 +346,10 @@ struct ArtworkDownloadView: View {
         let parts = plan.map { item -> String in
             let what: String
             switch item.kind {
-            case .front: what = "front"
+            case .front: what = isEdition ? label(.front).lowercased() : "front"
             case .back: what = "back"
-            case .disc: what = "disc \(item.disc ?? 1)"
+            case .spine: what = "spine"
+            case .disc: what = isEdition ? label(.disc).lowercased() : "disc \(item.disc ?? 1)"
             case .booklet: what = "booklet page \(item.disc ?? 1)"
             }
             switch item.choice {
@@ -303,21 +373,33 @@ struct ArtworkDownloadView: View {
             else if mine { set(kind, disc, .keep) }
         }
         pick(.front, nil, picks.front)
-        guard onUseExtras != nil else { return }
+        guard onUseExtras != nil || isEdition else { return }
         pick(.back, nil, picks.back)
+        pick(.spine, nil, picks.spine)
         // Only the album's own discs are filled in; a single-disc album takes the first
         // disc image found even if a source lists it as another disc.
-        for number in 1...discCount {
-            pick(.disc, number, picks.discs[number] ?? (discCount == 1 ? picks.discs.keys.sorted().first.flatMap { picks.discs[$0] } : nil))
+        for number in 1...slotCount {
+            pick(.disc, number, picks.discs[number] ?? (slotCount == 1 ? picks.discs.keys.sorted().first.flatMap { picks.discs[$0] } : nil))
         }
-        for number in discs.keys where number > discCount && autoPicked.contains(key(.disc, number)) { set(.disc, number, .keep) }
+        for number in discs.keys where number > slotCount && autoPicked.contains(key(.disc, number)) { set(.disc, number, .keep) }
     }
 
     // MARK: Layout
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack { Text("Find Album Artwork").font(.title2.bold()); Spacer(); Button("Close") { cancelAll(); dismiss() } }
+            HStack {
+                Text("Find Album Artwork").font(.title2.bold())
+                if onUseEdition != nil {
+                    Picker("Edition", selection: $format) {
+                        ForEach([PhysicalMedia.cd, .vinyl, .cassette]) { Text($0.shortLabel).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .disabled(saving)
+                    .help("Artwork for the album itself (CD), or for its vinyl or cassette edition, shown when the album is displayed that way")
+                }
+                Spacer(); Button("Close") { cancelAll(); dismiss() }
+            }
             HStack {
                 TextField("Album title", text: $title).accessibilityLabel("Album title")
                 TextField("Artist", text: $artist).accessibilityLabel("Album artist")
@@ -339,8 +421,12 @@ struct ArtworkDownloadView: View {
                 }
                     .buttonStyle(.borderedProminent).disabled(busy)
             }
-            Text("\(saveDescription) Album search by MusicBrainz.")
+            Text("\(isEdition ? "\(format.label) artwork is kept apart from the album’s own and shown when the album is displayed as \(format.label.lowercased()). Only images of releases issued on \(format.label.lowercased()) are offered (Cover Art Archive, Discogs)." : saveDescription) Album search by MusicBrainz.")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if sources.contains(.discogs), let link = discogsPage {
+                // Discogs asks for this beside its data, linking to where it comes from.
+                Link("Data provided by Discogs", destination: link).font(.caption2)
+            }
         }
         .padding(24)
         #if os(macOS)
@@ -361,8 +447,10 @@ struct ArtworkDownloadView: View {
         .task { if !searched { search(autoSelect: true) } }
         .onChange(of: sources) { _ in refreshSources() }
         .onChange(of: needsEditions) { _ in refreshSources() }
-        .onChange(of: [wantFront, wantBack, wantDisc, wantBooklet]) { _ in applyDefaults(); loadPreviews() }
+        .onChange(of: [wantFront, wantBack, wantSpine, wantDisc, wantBooklet]) { _ in applyDefaults(); loadPreviews() }
         .onChange(of: tab) { _ in loadPreviews() }
+        .onChange(of: format) { _ in switchFormat() }
+        .onChange(of: spine) { value in spineChoiceChanged(value) }
         .onDisappear(perform: cancelAll)
     }
 
@@ -373,17 +461,25 @@ struct ArtworkDownloadView: View {
                     Text("Look for").foregroundStyle(.secondary)
                     Toggle("Front", isOn: $wantFront)
                     Toggle("Back", isOn: $wantBack)
-                    Toggle("Disc", isOn: $wantDisc)
-                    Toggle("Booklet", isOn: $wantBooklet)
+                    if kinds.contains(.spine) { Toggle("Spine", isOn: $wantSpine) }
+                    Toggle(isEdition ? label(.disc) : "Disc", isOn: $wantDisc)
+                    if kinds.contains(.booklet) { Toggle("Booklet", isOn: $wantBooklet) }
                 }
             }
             HStack(spacing: 10) {
                 Text("Sources").foregroundStyle(.secondary)
                 sourceToggle("Cover Art Archive", isOn: $useArchive, source: .coverArtArchive)
-                sourceToggle("TheAudioDB", isOn: $useAudioDB, source: .theAudioDB)
-                sourceToggle("fanart.tv", isOn: $useFanart, source: .fanartTV)
-                    .disabled(fanartKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .help(fanartKey.isEmpty ? "Add a free fanart.tv API key in Settings › Back Covers & Disc Art to use it." : "Disc art and covers from fanart.tv")
+                Group {
+                    sourceToggle("TheAudioDB", isOn: $useAudioDB, source: .theAudioDB)
+                    sourceToggle("fanart.tv", isOn: $useFanart, source: .fanartTV)
+                        .disabled(fanartKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .help(fanartKey.isEmpty ? "Add a free fanart.tv API key in Settings › Back Covers & Disc Art to use it." : "Disc art and covers from fanart.tv")
+                }
+                .disabled(isEdition)
+                .help(isEdition ? "TheAudioDB and fanart.tv don’t say which release their art comes from (usually the CD), so \(format.label.lowercased()) art comes only from \(format.label.lowercased()) releases in the Cover Art Archive and on Discogs." : "")
+                sourceToggle("Discogs", isOn: $useDiscogs, source: .discogs)
+                    .disabled(discogsToken.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .help(discogsToken.isEmpty ? "Add a free Discogs personal access token in Settings › Back Covers & Disc Art to use it." : "Photos of releases catalogued by format on Discogs. Its other photos aren’t labelled, so they’re offered as both backs and labels for you to pick.")
             }
         }
         .font(.callout)
@@ -431,20 +527,25 @@ struct ArtworkDownloadView: View {
         VStack(alignment: .leading, spacing: 10) {
             if kinds.count > 1 {
                 Picker("Artwork", selection: $tab) {
-                    ForEach(kinds) { Text($0.label).tag($0) }
+                    ForEach(kinds) { Text(label($0)).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden()
             }
             HStack(alignment: .top, spacing: 16) {
-                ZStack {
-                    ArtworkDownloadPreview(data: shownImage, circle: tab == .disc)
-                    if currentChoice == .remove {
-                        Image(systemName: "trash").font(.system(size: 34)).foregroundStyle(.secondary)
+                if tab == .spine, let source = spineCropSource {
+                    SpineCropEditor(data: source, crop: $spineCrop)
+                        .frame(width: 300, height: 220)
+                } else {
+                    ZStack {
+                        ArtworkDownloadPreview(data: shownImage, circle: tab == .disc)
+                        if currentChoice == .remove {
+                            Image(systemName: "trash").font(.system(size: 34)).foregroundStyle(.secondary)
+                        }
                     }
+                    .frame(width: 220, height: 220)
                 }
-                .frame(width: 220, height: 220)
                 VStack(alignment: .leading, spacing: 8) {
-                    if tab == .disc {
+                    if tab == .disc && !isEdition {
                         HStack {
                             if discSlots.count > 1 {
                                 Picker("Disc", selection: $disc) {
@@ -485,7 +586,7 @@ struct ArtworkDownloadView: View {
                     HStack {
                         Button("Choose File…") { importing = true }
                         if currentChoice != .keep { Button("Keep Current") { setChoice(.keep) } }
-                        if tab != .front, onRemoveExtras != nil, hasCurrent(tab, selectedNumber), currentChoice != .remove {
+                        if tab != .front || isEdition, onRemoveExtras != nil || isEdition, hasCurrent(tab, selectedNumber), currentChoice != .remove {
                             Button("Remove") { setChoice(.remove) }
                         }
                     }
@@ -507,6 +608,12 @@ struct ArtworkDownloadView: View {
             Text("\(tab.label) isn’t being looked for. Tick it under Look for.").font(.caption).foregroundStyle(.secondary)
         } else if sources.isEmpty {
             Text("Turn on at least one source.").font(.caption).foregroundStyle(.secondary)
+        } else if tabCandidates.isEmpty && loading.isEmpty && isEdition {
+            let places = sources.contains(.discogs) ? "the Cover Art Archive or on Discogs" : "the Cover Art Archive"
+            Text(candidates.isEmpty
+                 ? "No \(format.label.lowercased()) release of this album has artwork in \(places).\(sources.contains(.discogs) ? "" : " A Discogs token (Settings) adds many more releases.") Choose a file, or try another result."
+                 : "The \(format.label.lowercased()) releases in \(places) have no \(label(tab).lowercased()) image. Choose a file, or try another result.")
+                .font(.caption).foregroundStyle(.secondary)
         } else if tabCandidates.isEmpty && loading.isEmpty {
             Text("No \(tab.label.lowercased()) found in the sources that are on. Choose a file, or try another result.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -523,6 +630,33 @@ struct ArtworkDownloadView: View {
                 .padding(.vertical, 4)
             }
             .frame(height: 140)
+        }
+    }
+
+    /// The full image behind the chosen spine, for cropping: a chosen file, or the
+    /// downloaded image of a chosen candidate (fetched when it's picked).
+    private var spineCropSource: Data? {
+        switch spine {
+        case .file(_, let data): return data
+        case .online(let candidate): return cropSources[candidate.url] ?? (candidate.fromBack ? nil : previews[candidate.url])
+        default: return nil
+        }
+    }
+
+    /// A back cover starts cropped to its right-hand strip; a spine scan or file starts
+    /// whole. The full image is fetched for cropping.
+    private func spineChoiceChanged(_ value: Choice) {
+        switch value {
+        case .online(let candidate):
+            spineCrop = candidate.fromBack ? ArtCandidate.defaultSpineCrop : nil
+            guard cropSources[candidate.url] == nil else { return }
+            Task {
+                if let data = try? await MusicLookupClient.shared.image(candidate.url), Self.isImage(data) {
+                    cropSources[candidate.url] = data
+                }
+            }
+        default:
+            spineCrop = nil
         }
     }
 
@@ -632,7 +766,9 @@ struct ArtworkDownloadView: View {
 
     private func loadCurrent(_ kind: ArtworkKind, _ disc: Int?) async {
         let slot = key(kind, disc)
-        guard current[slot] == nil, let url = currentImage?(kind, disc) else { return }
+        let stored = kind == .spine ? currentSpineImage?(spineFormat)
+            : isEdition ? currentEditionImage?(format, kind.editionKind) : currentImage?(kind, disc)
+        guard current[slot] == nil, let url = stored else { return }
         let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
         if let data { current[slot] = data }
     }
@@ -680,6 +816,26 @@ struct ArtworkDownloadView: View {
         refreshSources()
     }
 
+    /// The Discogs search for this album on this media, for the attribution link.
+    private var discogsPage: URL? {
+        var parts = URLComponents(string: "https://www.discogs.com/search/")
+        parts?.queryItems = [URLQueryItem(name: "q", value: "\(selected?.artist ?? artist) \(selected?.title ?? title)"),
+                             URLQueryItem(name: "type", value: "release"),
+                             URLQueryItem(name: "format_exact", value: MusicLookupClient.discogsFormat(format))]
+        return parts?.url
+    }
+
+    /// Another edition: its own choices, and each source asked again for its images.
+    private func switchFormat() {
+        sourceWork.values.forEach { $0.cancel() }; sourceWork = [:]
+        previewWork?.cancel()
+        front = .keep; back = .keep; spine = .keep; discs = [:]; pages = [:]; autoPicked = []
+        found = [:]; loading = []; archiveHasEditions = false; message = nil
+        disc = 1
+        if !kinds.contains(tab) { tab = .front }
+        refreshSources()
+    }
+
     /// Asks each source that's on (and not asked yet) for the selected album, in parallel.
     private func refreshSources() {
         guard let match = selected else { return }
@@ -688,11 +844,11 @@ struct ArtworkDownloadView: View {
             let needed = sources.contains(source)
                 && (found[source] == nil || (source == .coverArtArchive && needsEditions && !archiveHasEditions))
             guard needed, sourceWork[source] == nil else { continue }
-            let editions = needsEditions
+            let editions = needsEditions, edition = format
             loading.insert(source)
             sourceWork[source] = Task {
-                let list = await MusicLookupClient.shared.artCandidates(match, source: source, editions: editions, fanartKey: fanart)
-                guard !Task.isCancelled, selected?.id == match.id else { return }
+                let list = await MusicLookupClient.shared.artCandidates(match, source: source, editions: editions, fanartKey: fanart, format: edition)
+                guard !Task.isCancelled, selected?.id == match.id, format == edition else { return }
                 found[source] = list
                 if source == .coverArtArchive { archiveHasEditions = editions }
                 loading.remove(source)
@@ -735,6 +891,9 @@ struct ArtworkDownloadView: View {
         saving = true; message = nil
         let items = plan
         let saveExtras = onUseExtras, removeExtras = onRemoveExtras
+        let edition: PhysicalMedia? = isEdition ? format : nil, saveEdition = onUseEdition
+        let saveSpine = onUseSpine, spineFormat = spineFormat
+        let crop = spineCrop.flatMap { $0 == CGRect(x: 0, y: 0, width: 1, height: 1) ? nil : $0 }
         saveWork = Task {
             defer { saving = false }
             do {
@@ -753,6 +912,8 @@ struct ArtworkDownloadView: View {
                 var extras: [ExtraImage] = []
                 var removals: [(kind: AlbumImageKind, disc: Int?)] = []
                 var failed: [String] = []
+                var newSpine: Data?
+                var removeSpine = false
                 for (i, item) in items.enumerated() {
                     let name = item.kind == .disc ? "disc \(item.disc ?? 1)"
                         : item.kind == .booklet ? "booklet page \(item.disc ?? 1)" : item.kind.label.lowercased()
@@ -760,15 +921,33 @@ struct ArtworkDownloadView: View {
                     switch item.choice {
                     case .keep: continue
                     case .remove:
-                        if let kind = item.kind.imageKind { removals.append((kind: kind, disc: item.disc)) }
+                        if item.kind == .spine { removeSpine = true }
+                        else if edition != nil { removals.append((kind: item.kind.editionKind, disc: nil)) }
+                        else if let kind = item.kind.imageKind { removals.append((kind: kind, disc: item.disc)) }
                         continue
                     case .file(_, let bytes): data = bytes
                     case .online:
                         guard let bytes = downloads[i] else { failed.append(name); continue }
                         data = bytes
                     }
-                    if item.kind == .front { frontData = data }
+                    if item.kind == .spine { newSpine = data }
+                    else if edition != nil { extras.append((kind: item.kind.editionKind, disc: nil, data: data)) }
+                    else if item.kind == .front { frontData = data }
                     else if let kind = item.kind.imageKind { extras.append((kind: kind, disc: item.disc, data: data)) }
+                }
+                if let crop, let whole = newSpine {
+                    guard let strip = ArtCandidate.crop(whole, to: crop) else {
+                        message = "Couldn’t crop the spine from that image. Try another one."
+                        return
+                    }
+                    newSpine = strip
+                }
+                if let saveSpine, newSpine != nil || removeSpine { try await saveSpine(spineFormat, newSpine) }
+                if let edition, let saveEdition {
+                    if !extras.isEmpty || !removals.isEmpty { try await saveEdition(edition, extras, removals.map(\.kind)) }
+                    if failed.isEmpty { dismiss() }
+                    else { message = "Couldn’t download the \(failed.joined(separator: ", ")). Everything else was saved; try again or choose another image." }
+                    return
                 }
                 if let frontData { try await onUse(frontData) }
                 if let removeExtras, !removals.isEmpty { await removeExtras(removals) }
@@ -804,5 +983,71 @@ private struct ArtworkDownloadPreview: View {
     private var placeholder: some View {
         RoundedRectangle(cornerRadius: circle ? 1000 : 8).fill(.quaternary)
             .overlay { Image(systemName: circle ? "opticaldisc" : "photo").font(.largeTitle).foregroundStyle(.secondary) }
+    }
+}
+
+/// Picks the spine out of a larger image, usually a back cover photo with the spine along
+/// its right edge: drag across the image to mark the spine, or use the quick buttons.
+struct SpineCropEditor: View {
+    let data: Data
+    @Binding var crop: CGRect?
+    @State private var dragStart: CGPoint?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            GeometryReader { geometry in
+                let size = Self.imageSize(data) ?? CGSize(width: 1, height: 1)
+                let scale = min(geometry.size.width / size.width, geometry.size.height / size.height)
+                let shown = CGSize(width: size.width * scale, height: size.height * scale)
+                let origin = CGPoint(x: (geometry.size.width - shown.width) / 2, y: (geometry.size.height - shown.height) / 2)
+                let rect = crop ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+                let frame = CGRect(x: origin.x + rect.minX * shown.width, y: origin.y + rect.minY * shown.height,
+                                   width: rect.width * shown.width, height: rect.height * shown.height)
+                ZStack(alignment: .topLeading) {
+                    ArtworkDownloadPreview(data: data)
+                        .frame(width: shown.width, height: shown.height)
+                        .offset(x: origin.x, y: origin.y)
+                    // Everything outside the spine is dimmed.
+                    Path { path in
+                        path.addRect(CGRect(origin: origin, size: shown))
+                        path.addRect(frame)
+                    }
+                    .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+                    Rectangle()
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .frame(width: max(2, frame.width), height: max(2, frame.height))
+                        .offset(x: frame.minX, y: frame.minY)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 2)
+                    .onChanged { value in
+                        func point(_ p: CGPoint) -> CGPoint {
+                            CGPoint(x: ((p.x - origin.x) / shown.width).clamped(0, 1),
+                                    y: ((p.y - origin.y) / shown.height).clamped(0, 1))
+                        }
+                        let a = point(value.startLocation), b = point(value.location)
+                        let marked = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+                        if marked.width > 0.005, marked.height > 0.02 { crop = marked }
+                    })
+            }
+            HStack(spacing: 6) {
+                Button("Right Edge") { crop = ArtCandidate.defaultSpineCrop }
+                Button("Left Edge") { crop = CGRect(x: 0, y: 0, width: ArtCandidate.defaultSpineCrop.width, height: 1) }
+                Button("Whole Image") { crop = nil }
+            }
+            .controlSize(.small)
+            Text("Drag across the image to mark the spine.").font(.caption2).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Spine crop")
+    }
+
+    static func imageSize(_ data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              var w = props[kCGImagePropertyPixelWidth] as? Int, var h = props[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0 else { return nil }
+        if let orientation = props[kCGImagePropertyOrientation] as? Int, orientation >= 5 { swap(&w, &h) }
+        return CGSize(width: w, height: h)
     }
 }
