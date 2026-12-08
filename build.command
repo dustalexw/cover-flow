@@ -119,6 +119,22 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSHighResolutionCapable</key><true/>
   <key>NSDownloadsFolderUsageDescription</key><string>Cover Flow reads your local karaoke model in Downloads to prepare instrumental tracks.</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Audio</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.audio</string></array>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>flac</string><string>mp3</string><string>m4a</string><string>aac</string><string>wav</string>
+        <string>aiff</string><string>aif</string><string>ogg</string><string>oga</string><string>opus</string>
+        <string>ape</string><string>wv</string><string>wma</string><string>dsf</string><string>dff</string>
+        <string>mka</string><string>mpc</string><string>tta</string><string>tak</string>
+      </array>
+    </dict>
+  </array>
   <key>NSHumanReadableCopyright</key><string>Demo music and covers are generated on this Mac.</string>
 </dict>
 </plist>

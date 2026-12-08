@@ -27,11 +27,14 @@ struct FlippableCover<Front: View, Back: View>: View, Animatable {
         ZStack {
             if reduceMotion {
                 front.opacity(1 - progress)
-                back.opacity(progress)
+                if progress > 0 { back.opacity(progress).transition(.identity) }
             } else {
                 front.opacity(angle <= 90 ? 1 : 0)
                 // Pre-mirrored so it reads correctly once the sleeve has turned.
-                back.scaleEffect(x: -1, y: 1).opacity(angle > 90 ? 1 : 0)
+                if progress > 0 {
+                    back.scaleEffect(x: -1, y: 1).opacity(angle > 90 ? 1 : 0)
+                        .transition(.identity)
+                }
             }
         }
         .rotation3DEffect(.degrees(reduceMotion ? 0 : angle), axis: (x: 0, y: 1, z: 0), perspective: 0.42)
@@ -151,14 +154,14 @@ struct DiscStack: View {
 
     var body: some View {
         let discs = Array(album.discImages.prefix(3))
-        let diameter = size * 0.94
+        // Whole points, so the disc's edge lands on pixels at every scale.
+        let diameter = (size * 0.94).rounded()
         ZStack {
             if spin && discs.isEmpty {
                 SpinningDisc(spinning: out && !reduceMotion) {
-                    PlainDisc(album: album, size: diameter)
+                    RoundDisc(diameter: diameter) { PlainDisc(album: album, size: diameter) }
                 }
                 .frame(width: diameter, height: diameter)
-                .clipShape(Circle())
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                 .offset(x: out ? size * 0.42 : 0)
@@ -167,10 +170,9 @@ struct DiscStack: View {
             }
             ForEach(Array(discs.indices.reversed()), id: \.self) { i in
                 SpinningDisc(spinning: spin && out && !reduceMotion, offset: Double(i) * 47) {
-                    AlbumImageView(image: discs[i], pointSize: diameter, fill: true)
+                    RoundDisc(diameter: diameter) { AlbumImageView(image: discs[i], pointSize: diameter, fill: true) }
                 }
                     .frame(width: diameter, height: diameter)
-                    .clipShape(Circle())
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
                     .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                     .offset(x: out ? size * (0.42 + 0.16 * CGFloat(i)) : 0)
@@ -182,6 +184,24 @@ struct DiscStack: View {
         .animation(reduceMotion ? .easeOut(duration: 0.2)
                    : .spring(response: 0.55, dampingFraction: 0.82).delay(out ? 0.3 : 0), value: out)
         .allowsHitTesting(false)
+    }
+}
+
+/// Disc art cut to a circle and flattened into one image before anything turns it.
+///
+/// Disc scans are square. Turning the square under a circular clip swept its corners
+/// across the clip's edge every quarter turn, and the top row of the clipped layer
+/// let them through as a flickering white line above the disc. Cut first, there is
+/// nothing outside the circle left to show.
+struct RoundDisc<Content: View>: View {
+    let diameter: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .frame(width: diameter, height: diameter)
+            .clipShape(Circle())
+            .drawingGroup()
     }
 }
 
@@ -243,8 +263,7 @@ struct JewelCaseView: View, Animatable {
     var body: some View {
         let shown = openness.clamped(0, 1)
         ZStack(alignment: .leading) {
-            tray
-                .opacity(shown > 0.001 ? 1 : 0)
+            if shown > 0.001 { tray.transition(.identity) }
             lid
                 .modifier(LidMotion(angle: angle, openness: shown, reduceMotion: reduceMotion))
         }
@@ -272,9 +291,12 @@ struct JewelCaseView: View, Animatable {
                 RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.18 * plastic), lineWidth: 1)
             }
             .opacity(abs(angle) <= 90 ? 1 : 0)
-            lidInside
-                .scaleEffect(x: -1, y: 1)
-                .opacity(abs(angle) > 90 ? 1 : 0)
+            if openness > 0 {
+                lidInside
+                    .scaleEffect(x: -1, y: 1)
+                    .opacity(abs(angle) > 90 ? 1 : 0)
+                    .transition(.identity)
+            }
         }
         .frame(width: size, height: size)
     }

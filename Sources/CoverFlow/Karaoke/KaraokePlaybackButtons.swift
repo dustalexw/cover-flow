@@ -33,7 +33,7 @@ struct KaraokePlaybackButtons: View {
                     HStack(spacing: 3) {
                         ProgressView(value: karaoke.progress).progressViewStyle(.linear).tint(Palette.accent(scheme))
                         Text("\(Int(karaoke.progress * 100))%")
-                            .font(.system(size: 9, weight: .medium, design: .monospaced)).monospacedDigit()
+                            .font(.scaled(size: 11, weight: .medium, design: .monospaced)).monospacedDigit()
                     }
                 }
                 .buttonStyle(.plain).help("\(karaoke.stage) — click for preparation details")
@@ -42,7 +42,7 @@ struct KaraokePlaybackButtons: View {
             } else if karaoke.errorMessage != nil {
                 Button { showDetails = true } label: {
                     Label("Try again", systemImage: "exclamationmark.circle")
-                        .font(.system(size: 9)).foregroundStyle(.orange)
+                        .font(.scaled(size: 11)).foregroundStyle(.orange)
                 }.buttonStyle(.plain).help("Show karaoke preparation error")
             }
         }

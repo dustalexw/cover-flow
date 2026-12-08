@@ -58,9 +58,9 @@ struct AlbumAppearanceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Colors & Scene").font(.system(size: 23, weight: .semibold, design: .serif))
+                Text("Colors & Scene").font(.scaled(size: 23, weight: .semibold, design: .serif))
                 Spacer()
-                Text(album?.title ?? "Album").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                Text(album?.title ?? "Album").font(.scaled(size: 13)).foregroundStyle(.secondary).lineLimit(1)
             }
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -71,7 +71,7 @@ struct AlbumAppearanceView: View {
                     }
                     previewStatus
                     Text("The scene stays still. It uses the cover’s shapes, textures, and colors, with a quieter area behind titles and tracks.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.scaled(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(width: 520)
 
@@ -157,7 +157,7 @@ struct AlbumAppearanceView: View {
                             Spacer()
                             Text("\(Int(draft.strength * 100))%").monospacedDigit().foregroundStyle(.secondary)
                         }
-                        .font(.system(size: 12))
+                        .font(.scaled(size: 12))
                         Slider(value: $draft.sceneStrength, in: 0...1)
                             .accessibilityLabel("Scene strength")
                             .disabled(!draft.sceneEnabled || album?.hasArtwork != true)
@@ -175,7 +175,7 @@ struct AlbumAppearanceView: View {
                                 ForEach(SceneRefinementStyle.allCases) { Text($0.label).tag(Optional($0)) }
                             }
                             .pickerStyle(.menu)
-                            .font(.system(size: 12))
+                            .font(.scaled(size: 12))
                             .disabled(!draft.sceneEnabled || album?.hasArtwork != true)
                             Text(draft.refinesScene
                                  ? "\(draft.style.summary) Runs on this Mac; the first time takes about 10–40 seconds, then it’s saved."
@@ -237,7 +237,7 @@ struct AlbumAppearanceView: View {
                 input.wrappedValue = NSColor(color).hexString
             }), supportsOpacity: false)
             TextField("Hex", text: input)
-                .textFieldStyle(.roundedBorder).font(.system(size: 11, design: .monospaced))
+                .textFieldStyle(.roundedBorder).font(.scaled(size: 11, design: .monospaced))
                 .frame(width: 80)
                 .accessibilityLabel("\(label) hex color")
         }
@@ -251,12 +251,12 @@ private struct AlbumAppearancePreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(album.title).font(.custom("Helvetica Neue", size: 22).weight(.bold)).lineLimit(2)
+            Text(album.title).font(.custom("Helvetica Neue", size: 22 * TextScale.current).weight(.bold)).lineLimit(2)
                 .foregroundStyle(style.colors.foreground.color)
-            Text(album.artist).font(.custom("Helvetica Neue", size: 14)).foregroundStyle(style.colors.accent.color)
+            Text(album.artist).font(.custom("Helvetica Neue", size: 14 * TextScale.current)).foregroundStyle(style.colors.accent.color)
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 13) {
-                    Label("Play Album", systemImage: "play.fill").font(.system(size: 11, weight: .medium))
+                    Label("Play Album", systemImage: "play.fill").font(.scaled(size: 11, weight: .medium))
                         .foregroundStyle(style.colors.accent.color)
                     ForEach(tracks) { track in
                         HStack(spacing: 8) {
@@ -266,9 +266,9 @@ private struct AlbumAppearancePreview: View {
                             Spacer(minLength: 0)
                             Text(formatTime(track.duration)).foregroundStyle(style.colors.secondary.color)
                         }
-                        .font(.custom("Helvetica Neue", size: 11))
+                        .font(.custom("Helvetica Neue", size: 11 * TextScale.current))
                     }
-                    Text("\(album.trackIDs.count) tracks").font(.system(size: 10)).foregroundStyle(style.colors.secondary.color)
+                    Text("\(album.trackIDs.count) tracks").font(.scaled(size: 11)).foregroundStyle(style.colors.secondary.color)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ArtworkView(album: album, pointSize: 168, cornerRadius: 0).frame(width: 168, height: 168)

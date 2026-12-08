@@ -27,8 +27,15 @@ struct RootView: View {
         let browsed = library.album(state.browsedAlbumID)
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
+                HStack(spacing: 0) {
+                if state.showArtists && library.isLoaded && !library.albums.isEmpty {
+                    ArtistSidebar().frame(width: 230)
+                    Divider()
+                }
                 Group {
-                    if library.albums.isEmpty {
+                    if !library.isLoaded {
+                        ProgressView("Opening your collection…").controlSize(.small)
+                    } else if library.albums.isEmpty {
                         EmptyCollectionView()
                     } else if albums.isEmpty {
                         NoResultsView(query: state.searchText)
@@ -40,6 +47,7 @@ struct RootView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
 
                 StatusBanners()
                     .padding(.top, 10)
@@ -52,7 +60,7 @@ struct RootView: View {
                         .background(Palette.base(scheme).opacity(0.55).clipShape(RoundedRectangle(cornerRadius: 14)))
                         .overlay(
                             Label("Drop to add to your collection", systemImage: "square.and.arrow.down")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.scaled(size: 16, weight: .semibold))
                         )
                         .padding(18)
                         .allowsHitTesting(false)
@@ -66,7 +74,7 @@ struct RootView: View {
             if preparingAlbum != nil && preparedDetail == nil {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text("Preparing album…").font(.system(size: 12))
+                    Text("Preparing album…").font(.scaled(size: 12))
                 }
                 .padding(14).background(.regularMaterial, in: Capsule())
                 .allowsHitTesting(false)
@@ -103,17 +111,21 @@ struct RootView: View {
                              set: { state.appearanceAlbum = $0 })) { ref in
             AlbumAppearanceView(albumID: ref.id).environmentObject(library)
         }
+        .sheet(item: Binding(get: { state.detailAlbum == nil ? state.volumeAlbum : nil },
+                             set: { state.volumeAlbum = $0 })) { ref in
+            VolumeAnalysisView(albumID: ref.id, focus: state.volumeFocus).environmentObject(library)
+        }
         .modifier(RemoveAlbumConfirmation(active: state.detailAlbum == nil))
         .dropDestination(for: URL.self) { urls, _ in
             library.importURLs(urls)
             return true
         } isTargeted: { dropTargeted = $0 }
-        .onChange(of: albums.map(\.id)) { state.selection.retainVisible(albums.map(\.id)) }
+        .onChange(of: library.visibleRevision) { state.selection.retainVisible(albums.map(\.id)) }
         .confirmationDialog("Remove \(state.selectedAlbumRemoval?.count ?? 0) albums from your collection?",
                             isPresented: Binding(get: { state.selectedAlbumRemoval != nil },
                                                  set: { if !$0 { state.selectedAlbumRemoval = nil } })) {
             Button("Remove Selected Albums", role: .destructive) {
-                library.removeAlbums(Set(state.selectedAlbumRemoval ?? []))
+                library.removeAlbums(Set(state.selectedAlbumRemoval ?? []), undoable: true)
                 state.selectedAlbumRemoval = nil
                 state.selection.clear()
             }
@@ -127,7 +139,7 @@ struct RootView: View {
     private func subtitle(visible: Int) -> String {
         let total = library.albums.count
         if total == 0 { return "" }
-        if !state.searchText.isEmpty { return "\(visible) of \(total) albums" }
+        if visible != total { return "\(visible) of \(total) albums" }
         return total == 1 ? "1 album" : "\(total) albums"
     }
 
@@ -149,8 +161,8 @@ struct RootView: View {
                         .controlSize(.small)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(p.total > 0 ? "\(p.activity) \(p.done + 1) of \(p.total)" : "Looking for audio…")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text(p.current).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                            .font(.scaled(size: 11.5, weight: .semibold))
+                        Text(p.current).font(.scaled(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .frame(maxWidth: 220, alignment: .leading)
                 }
@@ -158,7 +170,7 @@ struct RootView: View {
             } else if library.isGeneratingDemo {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Preparing demo collection…").font(.system(size: 11.5, weight: .semibold))
+                    Text("Preparing demo collection…").font(.scaled(size: 11.5, weight: .semibold))
                 }
             }
         }
@@ -167,6 +179,16 @@ struct RootView: View {
                 CollectionSearchField(text: $state.searchText, focusRequest: state.searchFocusRequest)
                     .frame(width: 210, height: 28)
 
+                Button { player.shuffleLibrary() } label: {
+                    Image(systemName: "shuffle")
+                        .foregroundStyle(player.libraryShuffle ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                }
+                .disabled(library.albums.isEmpty)
+                .accessibilityLabel("Shuffle Library")
+                .accessibilityValue(player.libraryShuffle ? "On" : "Off")
+                .help(player.libraryShuffle ? "Shuffling the whole library — click to reshuffle (⇧⌘S)"
+                                            : "Shuffle Library: play every song in random order (⇧⌘S)")
+
                 Button { AppEnvironment.shared.visualizer.show() } label: {
                     Image(systemName: "waveform.path")
                 }
@@ -174,6 +196,9 @@ struct RootView: View {
 
                 Button { AppEnvironment.shared.lyricsWindow.show() } label: { Image(systemName: "text.quote") }
                     .accessibilityLabel("Lyrics").help("Open Lyrics (⌘4)")
+
+                Button { state.showArtists.toggle() } label: { Image(systemName: "sidebar.left") }
+                    .accessibilityLabel("Artists").help("Show or hide the artist list (⌘7)")
 
                 Button { state.showQueue.toggle() } label: { Image(systemName: "sidebar.right") }
                     .accessibilityLabel("Queue").help("Show or hide the queue (⌘U)")
@@ -186,6 +211,16 @@ struct RootView: View {
                         ForEach(SortOrder.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.inline)
+                    Divider()
+                    Toggle("Favorites Only", isOn: $library.favoritesOnly)
+                    Picker("Genre", selection: $library.genreFilter) {
+                        Text("All Genres").tag(String?.none)
+                        ForEach(library.genres, id: \.self) { Text($0).tag(String?.some($0)) }
+                    }
+                    Picker("Decade", selection: $library.decadeFilter) {
+                        Text("All Years").tag(Int?.none)
+                        ForEach(library.decades, id: \.self) { Text(verbatim: "\($0)s").tag(Int?.some($0)) }
+                    }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("Collection options").help("Import music and sort albums")
             }
@@ -193,8 +228,42 @@ struct RootView: View {
     }
 }
 
+/// A list of album artists beside the collection; choosing one shows only that artist's albums.
+struct ArtistSidebar: View {
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let artists = library.artists
+        List(selection: Binding<String?>(get: { library.artistFilter ?? "" },
+                                         set: { value in library.artistFilter = (value ?? "").isEmpty ? nil : value })) {
+            HStack {
+                Text("All Artists").font(.scaled(size: 13, weight: .semibold))
+                Spacer()
+                Text("\(library.albums.count)").font(.scaled(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .tag("")
+            ForEach(artists) { artist in
+                HStack {
+                    Text(artist.name).font(.scaled(size: 13)).lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text("\(artist.count)").font(.scaled(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .tag(artist.key)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(artist.name), \(artist.count == 1 ? "1 album" : "\(artist.count) albums")")
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(Palette.base(scheme).opacity(0.6))
+        .accessibilityLabel("Artists")
+    }
+}
+
 struct StatusBanners: View {
     @State private var showArtworkFailures = false
+    @State private var titleToReview: IDRef?
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
     @Environment(\.colorScheme) private var scheme
@@ -202,32 +271,64 @@ struct StatusBanners: View {
     var body: some View {
         VStack(spacing: 8) {
             if let report = library.lastReport {
+                let titlesToReview = report.possibleTruncatedTitles.compactMap { library.track($0) }
                 Banner(icon: report.added > 0 ? "checkmark.circle" : "info.circle",
                        tone: report.added > 0 ? .success : .warning,
                        onClose: { library.lastReport = nil }) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(report.headline).font(.system(size: 12.5, weight: .semibold))
-                        ForEach(report.details, id: \.self) { Text($0).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2) }
+                        Text(report.headline).font(.scaled(size: 12.5, weight: .semibold))
+                        ForEach(report.details, id: \.self) { Text($0).font(.scaled(size: 11.5)).foregroundStyle(.secondary).lineLimit(2) }
+                        if !titlesToReview.isEmpty {
+                            Text("Some MP3 titles may be shortened by their older ID3 tags.")
+                                .font(.scaled(size: 11.5)).foregroundStyle(.secondary)
+                            if titlesToReview.count == 1, let track = titlesToReview.first {
+                                Button("Review Track Title…") { titleToReview = IDRef(id: track.id) }
+                                    .controlSize(.small)
+                            } else {
+                                Menu("Review Track Titles") {
+                                    ForEach(titlesToReview) { track in
+                                        Button("\(track.title) — \(track.artist)") { titleToReview = IDRef(id: track.id) }
+                                    }
+                                }
+                                .fixedSize()
+                                .controlSize(.small)
+                            }
+                        }
                     }
                 }
-                .task(id: report.id) {
-                    try? await Task.sleep(for: .seconds(report.details.isEmpty ? 6 : 14))
+                .task(id: titlesToReview.isEmpty ? report.id : nil) {
+                    guard titlesToReview.isEmpty else { return }
+                    do { try await Task.sleep(for: .seconds(report.details.isEmpty ? 6 : 14)) }
+                    catch { return }
                     if library.lastReport?.id == report.id { withAnimation { library.lastReport = nil } }
                 }
             }
             if let error = player.errorMessage {
                 Banner(icon: "exclamationmark.triangle", tone: .error, onClose: { player.errorMessage = nil }) {
-                    Text(error).font(.system(size: 12.5, weight: .medium)).lineLimit(3)
+                    Text(error).font(.scaled(size: 12.5, weight: .medium)).lineLimit(3)
                 }
                 .task(id: error) {
                     try? await Task.sleep(for: .seconds(9))
                     if player.errorMessage == error { withAnimation { player.errorMessage = nil } }
                 }
             }
+            if let change = library.undoableAction {
+                Banner(icon: "arrow.uturn.backward.circle", tone: .info, onClose: { library.finalizeUndo() }) {
+                    HStack(spacing: 12) {
+                        Text("\(change).").font(.scaled(size: 12.5, weight: .medium)).lineLimit(2)
+                        Button("Undo") { library.undoLastAction() }.controlSize(.small)
+                    }
+                }
+                .task(id: change) {
+                    // Undo stays available for half a minute, then the change becomes permanent.
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    if library.undoableAction == change { withAnimation { library.finalizeUndo() } }
+                }
+            }
             if let notice = library.notice {
                 Banner(icon: "info.circle", tone: .warning, onClose: { library.notice = nil }) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(notice).font(.system(size: 12.5, weight: .medium)).lineLimit(4)
+                        Text(notice).font(.scaled(size: 12.5, weight: .medium)).lineLimit(4)
                         if let report = library.artworkWriteReport {
                             Button("Show files that couldn’t be updated…") { showArtworkFailures = true }
                                 .popover(isPresented: $showArtworkFailures) {
@@ -246,6 +347,12 @@ struct StatusBanners: View {
             }
         }
         .frame(maxWidth: 560)
+        .sheet(item: $titleToReview) { ref in
+            TrackEditView(trackID: ref.id) {
+                library.lastReport?.possibleTruncatedTitles.removeAll { $0 == ref.id }
+            }
+            .environmentObject(library)
+        }
         .animation(.easeOut(duration: 0.2), value: player.errorMessage)
     }
 }
@@ -268,7 +375,7 @@ struct Banner<Content: View>: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.scaled(size: 15, weight: .semibold))
                 .foregroundStyle(color)
             content()
             Spacer(minLength: 0)
@@ -280,7 +387,8 @@ struct Banner<Content: View>: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Palette.reduceTransparency ? AnyShapeStyle(Palette.base(scheme)) : AnyShapeStyle(.regularMaterial),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.hairline(scheme)))
         .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
         .transition(.move(edge: .top).combined(with: .opacity))
@@ -314,7 +422,7 @@ struct EmptyCollectionView: View {
                         .zIndex(i == 1 ? 1 : 0)
                 }
                 Image(systemName: "music.note")
-                    .font(.system(size: 36, weight: .light))
+                    .font(.scaled(size: 36, weight: .light))
                     .foregroundStyle(.secondary)
                     .zIndex(2)
             }
@@ -324,7 +432,7 @@ struct EmptyCollectionView: View {
                 Text("Your record collection is empty")
                     .font(Typography.albumTitle(26))
                 Text("Import audio files or whole folders. Cover Flow reads tags and embedded artwork, groups tracks into albums, and leaves your files where they are.")
-                    .font(.system(size: 13))
+                    .font(.scaled(size: 13))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 440)
@@ -337,8 +445,8 @@ struct EmptyCollectionView: View {
                     .disabled(library.isGeneratingDemo)
             }
             Text("You can also drop files or folders anywhere in this window.")
-                .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
+                .font(.scaled(size: 12))
+                .foregroundStyle(.secondary)
         }
         .padding(40)
     }
@@ -347,18 +455,22 @@ struct EmptyCollectionView: View {
 struct NoResultsView: View {
     let query: String
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 30, weight: .light))
+                .font(.scaled(size: 30, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("No albums match “\(query)”")
+            Text(query.isEmpty ? "No albums match these filters" : "No albums match “\(query)”")
                 .font(Typography.albumTitle(20))
-            Text("Search looks at album titles, artists and track names.")
-                .font(.system(size: 12))
+            Text(query.isEmpty ? "An artist is selected, or Favorites Only, a genre or a decade filter is on in the collection options menu."
+                 : "Search looks at album titles, artists and track names.")
+                .font(.scaled(size: 12))
                 .foregroundStyle(.secondary)
-            Button("Clear Search") { state.searchText = "" }
+            Button(query.isEmpty ? "Show All Albums" : "Clear Search") {
+                if query.isEmpty { library.favoritesOnly = false; library.genreFilter = nil; library.decadeFilter = nil; library.artistFilter = nil } else { state.searchText = "" }
+            }
                 .buttonStyle(PillButtonStyle())
         }
     }
@@ -378,7 +490,7 @@ struct RemoveAlbumConfirmation: ViewModifier {
                                    presenting: state.confirmRemoval) { ref in
             Button("Remove", role: .destructive) {
                 if state.detailAlbum?.id == ref.id { state.detailAlbum = nil }
-                library.removeAlbums([ref.id])
+                library.removeAlbums([ref.id], undoable: true)
                 state.confirmRemoval = nil
             }
             Button("Cancel", role: .cancel) { state.confirmRemoval = nil }

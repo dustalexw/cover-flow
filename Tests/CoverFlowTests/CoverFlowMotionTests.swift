@@ -78,4 +78,23 @@ final class CoverFlowMotionTests: XCTestCase {
             }
         }
     }
+
+    func testWideWindowsShowEnoughCoversToReachBothEdges() {
+        // An ordinary window keeps the original eight covers a side.
+        XCTAssertEqual(CoverFlowLayout.coverRadius(width: 1220, coverSize: 478, reduceMotion: false), 8)
+        XCTAssertEqual(CoverFlowLayout.coverRadius(width: 2560, coverSize: 1024, reduceMotion: false), 8)
+        // 32:9 at full height, and a short, very wide window.
+        let ultrawide = CoverFlowLayout.coverRadius(width: 5120, coverSize: 1024, reduceMotion: false)
+        XCTAssertGreaterThan(ultrawide, 8)
+        XCTAssertEqual(CoverFlowLayout.coverRadius(width: 5120, coverSize: 300, reduceMotion: false),
+                       CoverFlowLayout.maxCoverRadius)
+        XCTAssertEqual(CoverFlowLayout.coverRadius(width: .infinity, coverSize: 0, reduceMotion: false), 8)
+        // The last opaque cover's outer edge is at or past the window edge.
+        let last = CoverFlowGeometry(distance: Double(ultrawide - 1), size: 1024, reduceMotion: false, radius: ultrawide)
+        XCTAssertEqual(last.opacity, 1)
+        XCTAssertGreaterThanOrEqual(last.offset + 0.25 * 1024, 5120 / 2)
+        // The outermost cover still fades, as it did at eight.
+        XCTAssertEqual(CoverFlowGeometry(distance: 8, size: 100, reduceMotion: false).opacity, 0)
+        XCTAssertEqual(CoverFlowGeometry(distance: 8, size: 100, reduceMotion: false, radius: 12).opacity, 1)
+    }
 }

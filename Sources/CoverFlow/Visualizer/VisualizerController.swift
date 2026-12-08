@@ -159,7 +159,7 @@ struct VisualizerView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Label(controller.useMilkDrop ? "MilkDrop" : "Cover Flow", systemImage: "waveform.path").font(.system(size: 13, weight: .semibold))
+                Label(controller.useMilkDrop ? "MilkDrop" : "Cover Flow", systemImage: "waveform.path").font(.scaled(size: 13, weight: .semibold))
                 Divider().frame(height: 18)
                 Button { controller.step(-1) } label: { Image(systemName: "chevron.left") }
                     .help("Previous preset (←)").accessibilityLabel("Previous preset")
@@ -241,11 +241,11 @@ struct VisualizerView: View {
                 Button { player.next() } label: { Image(systemName: "forward.fill") }.accessibilityLabel("Next track")
                 VStack(alignment: .leading, spacing: 3) {
                     Text(player.currentTrack?.title ?? "Play some music to bring the visualizer to life")
-                        .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    if let track = player.currentTrack { Text(track.artist).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
+                        .font(.scaled(size: 12, weight: .semibold)).lineLimit(1)
+                    if let track = player.currentTrack { Text(track.artist).font(.scaled(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer()
-                Text(player.isPlaying ? "" : "Paused").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(player.isPlaying ? "" : "Paused").font(.scaled(size: 11)).foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless).padding(.horizontal, 20).padding(.vertical, 12)
         }

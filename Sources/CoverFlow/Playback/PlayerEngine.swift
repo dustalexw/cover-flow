@@ -6,6 +6,7 @@ import UIKit
 #endif
 import Combine
 import MediaPlayer
+import Observation
 
 private struct PlaybackSnapshot: Codable {
     var queue: [UUID]
@@ -16,20 +17,37 @@ private struct PlaybackSnapshot: Codable {
     var volume: Float
     var muted: Bool
     var unshuffled: [UUID]?
+    /// Optional so snapshots saved before Shuffle Library still decode unchanged.
+    var libraryShuffle: Bool?
 }
 
-/// The single source of truth for playback. Every view observes this, so state stays in sync.
+/// Keep clock ticks scoped to views that read playback position.
+@MainActor @Observable
+private final class PlaybackPosition {
+    var time: Double = 0
+}
+
+/// Shared transport and queue state.
 @MainActor
 final class PlayerEngine: ObservableObject {
     @Published private(set) var queue: [UUID] = []
     @Published private(set) var currentIndex: Int?
     @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = false
-    @Published private(set) var currentTime: Double = 0
+    /// AutoMix is blending the current song into the next one right now.
+    @Published private(set) var isMixing = false
+    private let position = PlaybackPosition()
+    private(set) var currentTime: Double {
+        get { position.time }
+        set { if position.time != newValue { position.time = newValue } }
+    }
     @Published private(set) var duration: Double = 0
     @Published private(set) var isMuted = false
     @Published private(set) var shuffle = false
     @Published private(set) var repeatMode: RepeatMode = .off
+    /// Shuffle Library is on: the queue is the whole collection in random order, and
+    /// reaching its end deals a fresh one.
+    @Published private(set) var libraryShuffle = false
     @Published var errorMessage: String?
     @Published private(set) var karaokePlayback: KaraokePlayback = .original
     private var karaokeOverride: (trackID: UUID, url: URL, stems: [AudioStem: URL]?)?
@@ -49,6 +67,9 @@ final class PlayerEngine: ObservableObject {
     private var unshuffled: [UUID]?
     private var consecutiveFailures = 0
     private var pendingSave: DispatchWorkItem?
+    /// Off while the collection is still loading at launch, so an empty queue can't be saved over the real one.
+    var persistenceEnabled = true
+    private let saveQueue = DispatchQueue(label: "app.coverflow.playback-save", qos: .utility)
     private var lastPositionSave = Date.distantPast
     private var failureSkip: DispatchWorkItem?
     private var playbackRequested = false
@@ -62,10 +83,15 @@ final class PlayerEngine: ObservableObject {
                                                               repeatMode: self.repeatMode) else { return nil }
             return self.audioSource(at: next)
         }
+        player.shouldAutoMix = { [weak self] from, to in
+            guard let self, Self.autoMixEnabled else { return false }
+            return !self.continuesAlbum(from.trackID, to.trackID)
+        }
         player.onStateChanged = { [weak self] in
             guard let self else { return }
             self.isPlaying = self.player.isPlaying
             self.isBuffering = self.player.isBuffering
+            if self.isMixing != self.player.isMixing { self.isMixing = self.player.isMixing }
             self.observeScrobbling()
             self.updateNowPlayingInfo()
         }
@@ -90,6 +116,7 @@ final class PlayerEngine: ObservableObject {
         }
         player.onEnd = { [weak self] in
             guard let self else { return }
+            if self.libraryShuffle, self.shuffleLibrary() { return }
             self.loadCurrent(autoplay: false)
             Announcer.announce("End of queue")
         }
@@ -105,6 +132,21 @@ final class PlayerEngine: ObservableObject {
             MainActor.assumeIsolated { self?.purge(ids) }
         }
         configureRemoteCommands()
+    }
+
+    // MARK: AutoMix
+
+    nonisolated static let autoMixDefaultsKey = "autoMix"
+    /// On unless turned off in Settings. Read as each ending comes into reach, so a
+    /// change applies from the next join that has not been prepared yet.
+    nonisolated static var autoMixEnabled: Bool { UserDefaults.standard.object(forKey: autoMixDefaultsKey) as? Bool ?? true }
+
+    /// An album played in order already has the joins its artist gave it; AutoMix
+    /// leaves those gapless and blends everything else.
+    private func continuesAlbum(_ first: UUID, _ second: UUID) -> Bool {
+        guard let albumID = library.albumID(forTrack: first), albumID == library.albumID(forTrack: second),
+              let tracks = library.album(albumID)?.trackIDs, let index = tracks.firstIndex(of: first) else { return false }
+        return tracks[safe: index + 1] == second
     }
 
     // MARK: Derived state
@@ -139,8 +181,24 @@ final class PlayerEngine: ObservableObject {
         setQueue(album.trackIDs, startIndex: start, autoplay: true)
     }
 
+    /// Plays every song in the collection in random order, and keeps going: when the
+    /// queue runs out it is shuffled again. Demo albums are left out once the
+    /// collection has music of its own. Starting anything else, turning shuffle off,
+    /// or stopping ends the mode.
+    @discardableResult
+    func shuffleLibrary() -> Bool {
+        let own = library.albums.filter { !$0.isDemo }
+        let ids = (own.isEmpty ? library.albums : own).flatMap(\.trackIDs).filter { library.track($0) != nil }
+        guard !ids.isEmpty else { return false }
+        setQueue(ids, startIndex: Int.random(in: 0..<ids.count), autoplay: true, shuffled: true)
+        libraryShuffle = true
+        Announcer.announce("Shuffling library")
+        return true
+    }
+
     func setQueue(_ ids: [UUID], startIndex: Int, autoplay: Bool, shuffled: Bool? = nil) {
         guard !ids.isEmpty else { return }
+        libraryShuffle = false
         if let shuffled { shuffle = shuffled }
         var q = ids
         var idx = startIndex.clamped(0, ids.count - 1)
@@ -264,6 +322,7 @@ final class PlayerEngine: ObservableObject {
         } else {
             unshuffled = nil
         }
+        if !shuffle { libraryShuffle = false }
         Announcer.announce(shuffle ? "Shuffle on" : "Shuffle off")
         refreshUpcoming()
         scheduleSave()
@@ -355,9 +414,28 @@ final class PlayerEngine: ObservableObject {
         scheduleSave()
     }
 
+    private var clearedUpNext: (queue: [UUID], unshuffled: [UUID]?)?
+
+    /// True while the last Clear Up Next can still be put back: nothing has changed the queue since.
+    var canUndoClearUpNext: Bool {
+        guard let saved = clearedUpNext, let idx = currentIndex, saved.queue.indices.contains(idx) else { return false }
+        return queue == Array(saved.queue[...idx])
+    }
+
+    func undoClearUpNext() {
+        guard canUndoClearUpNext, let saved = clearedUpNext else { return }
+        clearedUpNext = nil
+        player.synchronize()
+        queue = saved.queue
+        unshuffled = saved.unshuffled
+        refreshUpcoming()
+        scheduleSave()
+    }
+
     func clearUpNext() {
         player.synchronize()
         guard let idx = currentIndex else { queue = []; return }
+        clearedUpNext = (queue, unshuffled)
         queue = Array(queue[...idx])
         unshuffled = nil
         refreshUpcoming()
@@ -378,6 +456,7 @@ final class PlayerEngine: ObservableObject {
         failureSkip?.cancel()
         player.stop()
         scrobbler.newPlayback(track: nil, duration: 0, position: 0)
+        libraryShuffle = false
         queue = []
         currentIndex = nil
         currentTime = 0
@@ -477,7 +556,7 @@ final class PlayerEngine: ObservableObject {
         observeScrobbling()
         if isPlaying, Date().timeIntervalSince(lastPositionSave) > 10 {
             lastPositionSave = Date()
-            saveNow()
+            saveInBackground()
         }
     }
 
@@ -502,23 +581,39 @@ final class PlayerEngine: ObservableObject {
         queue = valid
         unshuffled = snap.unshuffled?.filter { library.track($0) != nil }
         currentIndex = idx
+        libraryShuffle = snap.shuffle && snap.libraryShuffle == true
         loadCurrent(autoplay: false, at: snap.position)
     }
 
     func scheduleSave() {
         pendingSave?.cancel()
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.saveNow() } }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.saveInBackground() } }
         pendingSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
+    /// Writes now and waits for it; used when quitting.
     func saveNow() {
         pendingSave?.cancel()
+        guard let data = snapshotData() else { return }
+        let url = AppPaths.playback
+        saveQueue.sync { try? data.write(to: url, options: .atomic) }
+    }
+
+    /// The routine save: the small snapshot is encoded here and written off the main thread.
+    private func saveInBackground() {
+        pendingSave?.cancel()
+        guard let data = snapshotData() else { return }
+        let url = AppPaths.playback
+        saveQueue.async { try? data.write(to: url, options: .atomic) }
+    }
+
+    private func snapshotData() -> Data? {
+        guard persistenceEnabled else { return nil }
         let snap = PlaybackSnapshot(queue: queue, currentIndex: currentIndex, position: currentTime, shuffle: shuffle,
-                                    repeatMode: repeatMode, volume: volume, muted: isMuted, unshuffled: unshuffled)
-        if let data = try? JSONEncoder().encode(snap) {
-            try? data.write(to: AppPaths.playback, options: .atomic)
-        }
+                                    repeatMode: repeatMode, volume: volume, muted: isMuted, unshuffled: unshuffled,
+                                    libraryShuffle: libraryShuffle)
+        return try? JSONEncoder().encode(snap)
     }
 
     #if os(iOS)

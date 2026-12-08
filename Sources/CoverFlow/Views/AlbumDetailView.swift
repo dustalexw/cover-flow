@@ -26,7 +26,7 @@ struct AlbumDetailView: View {
                 .frame(width: 420, height: 200)
             }
         }
-        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
+        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.volumeAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
                                      onDismiss: { dismiss() }, onTogglePlayback: { player.togglePlayPause() }))
         .sheet(item: $state.editAlbum) { ref in
             AlbumEditView(albumID: ref.id).environmentObject(library)
@@ -36,6 +36,9 @@ struct AlbumDetailView: View {
         }
         .sheet(item: $state.appearanceAlbum) { ref in
             AlbumAppearanceView(albumID: ref.id).environmentObject(library)
+        }
+        .sheet(item: $state.volumeAlbum) { ref in
+            VolumeAnalysisView(albumID: ref.id, focus: state.volumeFocus).environmentObject(library)
         }
         .sheet(isPresented: $downloadArtwork) {
             if let album = library.album(albumID) {
@@ -65,7 +68,7 @@ struct AlbumDetailView: View {
         .modifier(RemoveAlbumConfirmation(active: true))
         .alert("Remove Track from Collection?", isPresented: $confirmingTrackRemoval, presenting: trackToRemove) { track in
             Button("Remove Track", role: .destructive) {
-                library.removeTracks([track.id])
+                library.removeTracks([track.id], undoable: true)
                 if library.album(albumID) == nil { dismiss() }
             }
             Button("Cancel", role: .cancel) { }
@@ -79,31 +82,36 @@ struct AlbumDetailView: View {
     private func content(_ album: Album, colors: AlbumDetailPalette) -> some View {
         let tracks = library.tracks(of: album)
         let multiDisc = Set(tracks.map { $0.discNumber ?? 1 }).count > 1
-        let columns = trackColumns(tracks)
-        let height = max(540, min(660, CGFloat(columns.map(\.count).max() ?? 0) * 32 + 220))
+        // Size the sheet from the collection window: wider and taller on big displays,
+        // one column of tracks when the window is narrow.
+        let parent = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.frame.size
+        let width = ((parent?.width ?? 1160) - 80).clamped(900, 1400)
+        let columns = width < 1040 ? [tracks] : trackColumns(tracks)
+        let tallest = max(540, min(900, (parent?.height ?? 800) - 140))
+        let height = max(540, min(tallest, CGFloat(columns.map(\.count).max() ?? 0) * 32 + 220))
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(album.title)
-                        .font(.custom("Helvetica Neue", size: 28).weight(.bold))
+                        .font(.custom("Helvetica Neue", size: 28 * TextScale.current).weight(.bold))
                         .foregroundStyle(colors.foreground.color)
                         .lineLimit(2).textSelection(.enabled)
                     HStack(spacing: 8) {
-                        Text(album.artist).font(.custom("Helvetica Neue", size: 17))
+                        Text(album.artist).font(.custom("Helvetica Neue", size: 17 * TextScale.current))
                         if album.isDemo { DemoChip() }
                     }
                     .foregroundStyle(colors.accent.color)
                     Text(metadataLine(album))
-                        .font(.custom("Helvetica Neue", size: 12))
+                        .font(.custom("Helvetica Neue", size: 12 * TextScale.current))
                         .foregroundStyle(colors.secondary.color)
                     if album.missingMetadata {
                         Label("Some info was guessed from file names", systemImage: "exclamationmark.circle")
-                            .font(.custom("Helvetica Neue", size: 11)).foregroundStyle(colors.secondary.color)
+                            .font(.custom("Helvetica Neue", size: 11 * TextScale.current)).foregroundStyle(colors.secondary.color)
                     }
                 }
                 Spacer(minLength: 12)
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 21))
+                    Image(systemName: "xmark.circle.fill").font(.scaled(size: 21))
                         .foregroundStyle(colors.secondary.color)
                 }
                 .buttonStyle(.plain).keyboardShortcut(.cancelAction)
@@ -124,7 +132,7 @@ struct AlbumDetailView: View {
                                         let disc = track.discNumber ?? 1
                                         if multiDisc && (track.id == columns[column].first?.id || index == 0 || (tracks[index - 1].discNumber ?? 1) != disc) {
                                             Text("Disc \(disc)")
-                                                .font(.custom("Helvetica Neue", size: 11).weight(.bold))
+                                                .font(.custom("Helvetica Neue", size: 11 * TextScale.current).weight(.bold))
                                                 .foregroundStyle(colors.secondary.color)
                                                 .padding(.top, track.id == columns[column].first?.id ? 0 : 14)
                                                 .padding(.bottom, 5).padding(.leading, 8)
@@ -143,7 +151,7 @@ struct AlbumDetailView: View {
                         .padding(.bottom, 8)
                     }
                     Text(summaryLine(tracks))
-                        .font(.custom("Helvetica Neue", size: 11))
+                        .font(.custom("Helvetica Neue", size: 11 * TextScale.current))
                         .foregroundStyle(colors.secondary.color)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -157,7 +165,7 @@ struct AlbumDetailView: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .padding(30)
-        .frame(width: 1080, height: height, alignment: .topLeading)
+        .frame(width: width, height: height, alignment: .topLeading)
         .background(AlbumSceneBackground(style: style).ignoresSafeArea())
         .environment(\.colorScheme, colors.foreground.luminance < 0.5 ? .light : .dark)
     }
@@ -179,6 +187,7 @@ struct AlbumDetailView: View {
                     Button("Find Back Cover & Disc Art Online…") { downloadKind = library.album(album.id)?.backImage == nil ? .back : .disc; downloadArtwork = true }
                     Button("Fill In Missing Back & Disc Art Automatically") { library.findExtraArt([album.id]) }
                         .disabled(library.importProgress != nil)
+                    VolumeLevelingMenu(albumIDs: [album.id])
                 }
                 CustomArtworkMenu(album: album)
                 if album.hasArtwork && !album.isDemo { Button("Remove Artwork") { library.removeArtwork(album.id) } }
@@ -204,7 +213,7 @@ struct AlbumDetailView: View {
             Button { state.appearanceAlbum = IDRef(id: album.id) } label: {
                 Label("Colors & Scene", systemImage: "paintpalette")
             }
-                .buttonStyle(.plain).font(.custom("Helvetica Neue", size: 11))
+                .buttonStyle(.plain).font(.custom("Helvetica Neue", size: 11 * TextScale.current))
                 .foregroundStyle(colors.secondary.color)
         }
     }
@@ -239,6 +248,7 @@ struct TrackRow: View {
     var onEdit: (Track) -> Void = { _ in }
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var state: AppState
     @State private var hover = false
     @State private var exists = true
 
@@ -252,33 +262,33 @@ struct TrackRow: View {
                     if isCurrent {
                         NowPlayingBars(playing: player.isPlaying, color: colors.accent.color, height: 11)
                     } else if hover {
-                        Image(systemName: "play.fill").font(.system(size: 10)).foregroundStyle(colors.accent.color)
+                        Image(systemName: "play.fill").font(.scaled(size: 10)).foregroundStyle(colors.accent.color)
                     } else {
                         Text(track.trackNumber.map(String.init) ?? String(position))
-                            .font(.custom("Helvetica Neue", size: 12).monospacedDigit())
+                            .font(.custom("Helvetica Neue", size: 12 * TextScale.current).monospacedDigit())
                             .foregroundStyle(colors.secondary.color)
                     }
                 }
                 .frame(width: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(track.title)
-                        .font(.custom("Helvetica Neue", size: 13).weight(isCurrent ? .medium : .regular))
+                        .font(.custom("Helvetica Neue", size: 13 * TextScale.current).weight(isCurrent ? .medium : .regular))
                         .foregroundStyle(isCurrent ? colors.accent.color : colors.foreground.color)
                         .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                         .help(track.title)
                     if track.artist != album.artist && !album.artist.isEmpty {
-                        Text(track.artist).font(.custom("Helvetica Neue", size: 11))
+                        Text(track.artist).font(.custom("Helvetica Neue", size: 11 * TextScale.current))
                             .foregroundStyle(colors.secondary.color).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if !exists {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11)).foregroundStyle(colors.foreground.color)
+                        .font(.scaled(size: 11)).foregroundStyle(colors.foreground.color)
                         .help("File missing: \(track.fileURL.path)")
                 }
                 Text(formatTime(track.duration))
-                    .font(.custom("Helvetica Neue", size: 12).monospacedDigit())
+                    .font(.custom("Helvetica Neue", size: 12 * TextScale.current).monospacedDigit())
                     .foregroundStyle(colors.secondary.color)
                     .frame(width: 42, alignment: .trailing)
             }
@@ -293,25 +303,45 @@ struct TrackRow: View {
             Button("Play") { player.play(albumID: album.id, startAt: track.id) }
             Button("Play Next") { player.playNext([track.id]) }
             Button("Add to Queue") { player.addToQueue([track.id]) }
+            AddToPlaylistMenu(trackIDs: [track.id])
             Divider()
             Button("Edit Track Info…") { onEdit(track) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([track.fileURL]) }
+            if !exists { Button("Locate File…") { library.locateFile(for: track.id) } }
+            if !track.isDemo {
+                Menu("Volume") {
+                    Button("Analyze & Adjust…") {
+                        state.volumeFocus = track.id
+                        state.volumeAlbum = IDRef(id: album.id)
+                    }
+                    Divider()
+                    Button("Level This Song (Track Gain)…") { library.levelVolume(tracks: [track.id], .track) }
+                    Button("Undo Volume Changes…") { library.levelVolume(tracks: [track.id], .undo) }
+                }
+                .disabled(library.importProgress != nil)
+            }
             Divider()
             Button("Remove from Collection…", role: .destructive) { onRemove(track) }
         }
-        .task(id: track.fileURL) { exists = library.fileExists(track) }
+        .task(id: track.fileURL) {
+            // A sleeping or network drive must not stall the sheet.
+            let path = track.fileURL.path
+            exists = await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: path) }.value
+        }
         .accessibilityLabel("Track \(track.trackNumber ?? position), \(track.title), \(formatTime(track.duration))\(isCurrent ? ", now playing" : "")\(exists ? "" : ", file missing")")
         .accessibilityHint(isCurrent ? "Play or pause" : "Play from this track")
     }
 }
 
-/// Edit Track Info: one track's title, artist, numbers, year and genre (library only).
+/// Edit a track’s tags in the library and, optionally, its audio file.
 struct TrackEditView: View {
     let trackID: UUID
+    var onSave: (() -> Void)? = nil
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var artist = ""
+    @State private var albumArtist = ""
     @State private var trackNumber = ""
     @State private var discNumber = ""
     @State private var year = ""
@@ -333,6 +363,7 @@ struct TrackEditView: View {
                     Form {
                         TextField("Title", text: $title)
                         TextField("Artist", text: $artist)
+                        TextField("Album Artist", text: $albumArtist)
                         LabeledContent("Track") {
                             HStack(spacing: 8) {
                                 TextField("", text: $trackNumber).frame(width: 52).accessibilityLabel("Track number")
@@ -376,7 +407,8 @@ struct TrackEditView: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     library.updateTrack(trackID, title: title, artist: artist, trackNumber: trackNumber,
-                                        discNumber: discNumber, year: year, genre: genre)
+                                        discNumber: discNumber, year: year, genre: genre, albumArtist: albumArtist)
+                    onSave?()
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -393,6 +425,7 @@ struct TrackEditView: View {
         loaded = true
         title = track.title
         artist = track.artist
+        albumArtist = track.albumArtist ?? ""
         trackNumber = track.trackNumber.map(String.init) ?? ""
         discNumber = track.discNumber.map(String.init) ?? ""
         year = track.year.map(String.init) ?? ""
@@ -406,10 +439,13 @@ struct AlbumEditView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var artist = ""
+    @State private var albumArtist = ""
     @State private var year = ""
     @State private var genre = ""
     @State private var edits: [LibraryStore.TrackEdit] = []
     @State private var loaded = false
+    @State private var mixedAlbumArtists = false
+    @State private var albumArtistEdited = false
     @AppStorage(LibraryStore.writeEditsDefaultsKey) private var writeToFiles = false
 
     var body: some View {
@@ -428,13 +464,17 @@ struct AlbumEditView: View {
                 Form {
                     TextField("Album", text: $title)
                     TextField("Artist", text: $artist)
+                    TextField("Album Artist", text: Binding(
+                        get: { albumArtist },
+                        set: { albumArtist = $0; albumArtistEdited = true }),
+                              prompt: Text(mixedAlbumArtists ? "Multiple values" : ""))
                     TextField("Year", text: $year)
                     TextField("Genre", text: $genre)
                 }
                 .formStyle(.columns)
             }
             Text("Tracks")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.scaled(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
             ScrollView {
                 VStack(spacing: 6) {
@@ -468,14 +508,15 @@ struct AlbumEditView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    library.updateAlbum(albumID, title: title, artist: artist, year: year, genre: genre, trackEdits: edits)
+                    library.updateAlbum(albumID, title: title, artist: artist, year: year, genre: genre, trackEdits: edits,
+                                        albumArtist: mixedAlbumArtists && !albumArtistEdited ? nil : albumArtist)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
-        .frame(width: 620, height: 630)
+        .frame(width: 660, height: 660)
         .onAppear(perform: load)
     }
 
@@ -484,6 +525,9 @@ struct AlbumEditView: View {
         loaded = true
         title = album.title
         artist = album.artist
+        let albumArtists = Set(library.tracks(of: album).map { $0.albumArtist ?? "" })
+        mixedAlbumArtists = albumArtists.count > 1
+        albumArtist = mixedAlbumArtists ? "" : (albumArtists.first ?? "")
         year = album.year.map(String.init) ?? ""
         genre = album.genre ?? ""
         edits = library.tracks(of: album).map {

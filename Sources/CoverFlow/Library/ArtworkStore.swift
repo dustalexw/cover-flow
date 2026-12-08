@@ -42,7 +42,11 @@ final class ArtworkStore: @unchecked Sendable {
     init(directory: URL) {
         self.directory = directory
         scenes = AlbumSceneStore(artworkDirectory: directory)
-        let rasters = ArtworkRasterCache()
+        // Wide windows show many more large covers at once; give thumbnails more room where memory allows.
+        let memory = ProcessInfo.processInfo.physicalMemory
+        let gigabyte: UInt64 = 1 << 30
+        let megabytes = memory >= 32 * gigabyte ? 384 : (memory >= 16 * gigabyte ? 256 : 192)
+        let rasters = ArtworkRasterCache(thumbnailBytes: megabytes * 1024 * 1024)
         self.rasters = rasters; decoder = ArtworkDecoder(cache: rasters)
         detailPaletteCache.countLimit = 512
         panelStyleCache.totalCostLimit = 32 * 1024 * 1024
@@ -126,6 +130,11 @@ final class ArtworkStore: @unchecked Sendable {
     @MainActor
     func thumbnail(_ album: Album, pixels: CGFloat) async -> NSImage? {
         await image(album, pixels: Self.bucket(for: pixels))
+    }
+
+    /// Populate the shared raster cache without creating an AppKit image.
+    func prefetchThumbnail(file: String, bucket: Int) async {
+        _ = await decoder.image(at: fileURL(file), pixels: bucket)
     }
 
     /// Orientation-aware full artwork, bounded to 4096 pixels and a separate

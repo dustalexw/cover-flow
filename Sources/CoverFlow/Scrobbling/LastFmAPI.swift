@@ -23,16 +23,25 @@ struct LastFmReply: Decodable {
         let accepted: String
         let ignored: String
         init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            if let attributes = try? c.decode([String: String].self, forKey: .attributes) {
-                accepted = attributes["accepted"] ?? "0"
-                ignored = attributes["ignored"] ?? "0"
-            } else {
-                accepted = try (try? c.decode(String.self, forKey: .accepted)) ?? String(c.decode(Int.self, forKey: .accepted))
-                ignored = try (try? c.decode(String.self, forKey: .ignored)) ?? String(c.decode(Int.self, forKey: .ignored))
+            // Last.fm reports these counts as numbers inside "@attr"; accept them quoted
+            // or at the top level too, so a confirmed batch is never taken for a failure.
+            func count(_ container: KeyedDecodingContainer<CountKeys>?, _ key: CountKeys) -> String? {
+                guard let container else { return nil }
+                if let text = try? container.decode(String.self, forKey: key) { return text }
+                if let number = try? container.decode(Int.self, forKey: key) { return String(number) }
+                return nil
             }
+            let outer = try decoder.container(keyedBy: CodingKeys.self)
+            let attributes = try? outer.nestedContainer(keyedBy: CountKeys.self, forKey: .attributes)
+            let top = try? decoder.container(keyedBy: CountKeys.self)
+            guard let accepted = count(attributes, .accepted) ?? count(top, .accepted) else {
+                throw DecodingError.keyNotFound(CountKeys.accepted, .init(codingPath: decoder.codingPath, debugDescription: "No accepted count."))
+            }
+            self.accepted = accepted
+            ignored = count(attributes, .ignored) ?? count(top, .ignored) ?? "0"
         }
-        enum CodingKeys: String, CodingKey { case accepted, ignored; case attributes = "@attr" }
+        enum CodingKeys: String, CodingKey { case attributes = "@attr" }
+        enum CountKeys: String, CodingKey { case accepted, ignored }
     }
     let token: String?
     let session: Session?

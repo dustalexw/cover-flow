@@ -14,6 +14,7 @@ struct ParsedMetadata: Sendable {
     var artwork: Data?
     /// True when we had to fall back to the filename/folder for title or album.
     var usedFallback = false
+    var titleMayBeTruncated = false
 }
 
 enum MetadataError: LocalizedError {
@@ -47,6 +48,26 @@ enum MetadataReader {
         "wma", "ape", "wv", "dsf", "dff", "mka", "weba", "spx", "tta", "tak", "shn", "mpc", "w64",
         "mid", "midi", "ra", "rm", "xm", "mod"
     ]).subtracting(supportedExtensions)
+
+    /// An MP3 with no ID3v2 header and no padding in the legacy title field
+    /// may have lost the end of its title. The user decides whether to change it.
+    fileprivate static func hasFullID3v1TitleField(_ url: URL) -> Bool {
+        guard url.pathExtension.lowercased() == "mp3",
+              let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        do {
+            guard let header = try file.read(upToCount: 3), header != Data("ID3".utf8) else { return false }
+            let length = try file.seekToEnd()
+            guard length >= 128 else { return false }
+            try file.seek(toOffset: length - 128)
+            guard let tag = try file.read(upToCount: 33), tag.count == 33,
+                  tag.prefix(3) == Data("TAG".utf8) else { return false }
+            let title = tag.dropFirst(3)
+            return !title.contains(0) && title.last != 0x20
+        } catch {
+            return false
+        }
+    }
 
     static func read(_ url: URL) async throws -> ParsedMetadata {
         let cancellation = PlaybackCancellation()
@@ -356,6 +377,7 @@ private actor MetadataIngestionWorker {
         }
 
         try cancellation.check()
+        if meta.title != nil { meta.titleMayBeTruncated = MetadataReader.hasFullID3v1TitleField(url) }
         // Fallbacks: filename for title and numbering, folder for album, folder image for artwork.
         let parsed = MetadataReader.parseFilename(url.deletingPathExtension().lastPathComponent)
         if meta.title == nil { meta.title = parsed.title; meta.usedFallback = true }

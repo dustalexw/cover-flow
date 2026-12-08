@@ -14,6 +14,7 @@ struct ImportReport: Identifiable {
     let id = UUID()
     var added = 0
     var albums = Set<UUID>()
+    var possibleTruncatedTitles: [UUID] = []
     var duplicates: [String] = []
     var unsupported: [String] = []
     var failed: [String] = []
@@ -63,7 +64,15 @@ struct ImportReport: Identifiable {
     }
 }
 
-private struct LibraryFile: Codable {
+/// One row of the artist list.
+struct ArtistEntry: Identifiable, Hashable {
+    let key: String
+    let name: String
+    let count: Int
+    var id: String { key }
+}
+
+private struct LibraryFile: Codable, Sendable {
     var version: Int
     var albums: [Album]
     var tracks: [Track]
@@ -72,8 +81,12 @@ private struct LibraryFile: Codable {
 /// Owns the collection: what's in it, how it's grouped, and how it's persisted.
 @MainActor
 final class LibraryStore: ObservableObject {
-    @Published private(set) var albums: [Album] = []
-    @Published private(set) var tracks: [UUID: Track] = [:]
+    @Published private(set) var albums: [Album] = [] {
+        didSet { visibleAlbumsCache = nil; artistKeys = nil; searchKeys = nil; artistEntries = nil }
+    }
+    @Published private(set) var tracks: [UUID: Track] = [:] {
+        didSet { visibleAlbumsCache = nil; artistKeys = nil; searchKeys = nil; artistEntries = nil }
+    }
     @Published private(set) var importProgress: ImportProgress?
     @Published var lastReport: ImportReport?
     @Published var notice: String?
@@ -88,6 +101,51 @@ final class LibraryStore: ObservableObject {
     private var albumIndex: [UUID: Int] = [:]
     private var trackToAlbum: [UUID: UUID] = [:]
     private var pendingSave: DispatchWorkItem?
+    private let saveQueue = DispatchQueue(label: "app.coverflow.library-save", qos: .utility)
+    private var saveRevision = 0
+    private var visibleAlbumsCache: (sort: SortOrder, query: String, result: [Album])?
+    private var visibleIDs: [UUID] = []
+    /// Bumped only when the visible albums or their order change, so views can watch
+    /// one integer instead of comparing every album ID on each redraw.
+    private(set) var visibleRevision = 0
+    /// Folded artist names (for sorting) and folded album text (for searching), kept until
+    /// the collection changes instead of being rebuilt per comparison or per keystroke.
+    private var artistKeys: [UUID: String]?
+    private var searchKeys: [UUID: String]?
+    /// False only while the saved collection is still being read at launch. Nothing is
+    /// saved or imported until then, so a half-loaded collection can't replace the file.
+    @Published private(set) var isLoaded = true
+    /// Collection filters, set from the toolbar's options menu.
+    @Published var favoritesOnly = UserDefaults.standard.bool(forKey: "favoritesOnly") {
+        didSet { UserDefaults.standard.set(favoritesOnly, forKey: "favoritesOnly"); visibleAlbumsCache = nil }
+    }
+    @Published var genreFilter: String? {
+        didSet { visibleAlbumsCache = nil }
+    }
+    /// The first year of a decade (1970, 1980…), or nil for every year.
+    @Published var decadeFilter: Int? {
+        didSet { visibleAlbumsCache = nil }
+    }
+    /// The folded artist name to show (set from the artist list), or nil for every artist.
+    @Published var artistFilter: String? {
+        didSet { visibleAlbumsCache = nil }
+    }
+    private var artistEntries: [ArtistEntry]?
+    /// Describes the last change that can still be undone ("Removed 3 albums"); nil when there is none.
+    @Published private(set) var undoableAction: String?
+    /// The collection as it was before that change. Artwork and demo audio of anything it removed
+    /// stay on disk until the change is finalized, so Undo can put everything back.
+    private struct UndoState {
+        let albums: [Album]
+        let tracks: [UUID: Track]
+        var removedAlbums: [Album] = []
+        var removedDemoTracks: [Track] = []
+    }
+    private var undoState: UndoState?
+    /// Plays tracks that were opened from Finder once they are in the collection.
+    var onOpened: (([UUID]) -> Void)?
+    private var playWhenImported = false
+    private var pendingOpen: [URL]?
     /// Identifies the running organize pass, so late progress updates from a finished one are ignored.
     private var organizeRun: UUID?
     /// Album/disc/folder combinations already searched for back and disc art in this import.
@@ -124,19 +182,25 @@ final class LibraryStore: ObservableObject {
     }
 
     func visibleAlbums(sort: SortOrder, search: String) -> [Album] {
-        var list = albums
         let q = search.normalizedKey
-        if !q.isEmpty {
-            list = list.filter { album in
-                if album.title.normalizedKey.contains(q) || album.artist.normalizedKey.contains(q) { return true }
-                return album.trackIDs.contains { id in
-                    guard let t = tracks[id] else { return false }
-                    return t.title.normalizedKey.contains(q) || t.artist.normalizedKey.contains(q)
-                }
-            }
+        if let cached = visibleAlbumsCache, cached.sort == sort, cached.query == q {
+            return cached.result
         }
+        var list = albums
+        if favoritesOnly { list = list.filter { $0.favorite == true } }
+        if let genreFilter { list = list.filter { $0.genre == genreFilter } }
+        if let decadeFilter { list = list.filter { ($0.year ?? -1) / 10 * 10 == decadeFilter } }
+        if let artistFilter {
+            let names = albumArtistKeys()
+            list = list.filter { names[$0.id] == artistFilter }
+        }
+        if !q.isEmpty {
+            let keys = albumSearchKeys()
+            list = list.filter { keys[$0.id]?.contains(q) ?? false }
+        }
+        let artists = albumArtistKeys()
         func byArtist(_ a: Album, _ b: Album) -> Bool {
-            let ka = a.artist.normalizedKey, kb = b.artist.normalizedKey
+            let ka = artists[a.id] ?? "", kb = artists[b.id] ?? ""
             if ka != kb { return ka.localizedStandardCompare(kb) == .orderedAscending }
             if a.year != b.year { return (a.year ?? 9999) < (b.year ?? 9999) }
             return a.title.localizedStandardCompare(b.title) == .orderedAscending
@@ -158,7 +222,92 @@ final class LibraryStore: ObservableObject {
                 }
             }
         }
+        visibleAlbumsCache = (sort, q, list)
+        let ids = list.map(\.id)
+        if ids != visibleIDs { visibleIDs = ids; visibleRevision += 1 }
         return list
+    }
+
+    /// Genres present in the collection, for the filter menu.
+    var genres: [String] {
+        Set(albums.compactMap { $0.genre?.nonEmpty }).filter { $0 != "Demo" }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Every album artist with its album count, for the artist list.
+    var artists: [ArtistEntry] {
+        if let artistEntries { return artistEntries }
+        let keys = albumArtistKeys()
+        var names: [String: String] = [:], counts: [String: Int] = [:]
+        for album in albums {
+            let key = keys[album.id] ?? ""
+            if names[key] == nil { names[key] = album.artist }
+            counts[key, default: 0] += 1
+        }
+        let entries = names.map { ArtistEntry(key: $0.key, name: $0.value.isEmpty ? "Unknown Artist" : $0.value, count: counts[$0.key] ?? 0) }
+            .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+        artistEntries = entries
+        return entries
+    }
+
+    /// Decades present in the collection, for the filter menu.
+    var decades: [Int] {
+        Set(albums.compactMap { $0.year }.filter { $0 > 0 }.map { $0 / 10 * 10 }).sorted()
+    }
+
+    func setFavorite(_ ids: [UUID], _ favorite: Bool) {
+        for id in ids {
+            if let index = albumIndex[id] { albums[index].favorite = favorite ? true : nil }
+        }
+        scheduleSave()
+    }
+
+    /// Points a track whose file moved or was renamed at its new location.
+    func locateFile(for id: UUID) {
+        guard let track = tracks[id] else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Locate “\(track.title)”"
+        panel.message = "Choose the audio file for this track."
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        tracks[id]?.fileURL = url
+        scheduleSave()
+    }
+
+    private func tracksToPlay(opened urls: [URL], report: ImportReport) -> [UUID] {
+        let paths = Set(urls.map { $0.standardizedFileURL.path })
+        let direct = tracks.values.filter { paths.contains($0.fileURL.standardizedFileURL.path) }
+            .sorted { $0.sortKey < $1.sortKey }.map(\.id)
+        if !direct.isEmpty { return direct }
+        return report.albums.compactMap { album($0) }.first?.trackIDs ?? []
+    }
+
+    private func albumArtistKeys() -> [UUID: String] {
+        if let artistKeys { return artistKeys }
+        var keys: [UUID: String] = [:]
+        keys.reserveCapacity(albums.count)
+        for album in albums { keys[album.id] = album.artist.normalizedKey }
+        artistKeys = keys
+        return keys
+    }
+
+    /// One folded string per album: its title, artist, and every track's title and artist.
+    private func albumSearchKeys() -> [UUID: String] {
+        if let searchKeys { return searchKeys }
+        var keys: [UUID: String] = [:]
+        keys.reserveCapacity(albums.count)
+        for album in albums {
+            var parts = [album.title.normalizedKey, album.artist.normalizedKey]
+            for id in album.trackIDs {
+                guard let track = tracks[id] else { continue }
+                parts.append(track.title.normalizedKey)
+                parts.append(track.artist.normalizedKey)
+            }
+            keys[album.id] = parts.joined(separator: "\n")
+        }
+        searchKeys = keys
+        return keys
     }
 
     // MARK: Persistence
@@ -180,24 +329,83 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// Reads the saved collection off the main thread so the window can appear first.
+    func loadInBackground(completion: @escaping @MainActor () -> Void) {
+        let url = libraryURL
+        guard FileManager.default.fileExists(atPath: url.path) else { completion(); return }
+        isLoaded = false
+        Task {
+            let file = await Task.detached(priority: .userInitiated) { () -> LibraryFile? in
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                return try? JSONDecoder().decode(LibraryFile.self, from: data)
+            }.value
+            if let file {
+                tracks = Dictionary(uniqueKeysWithValues: file.tracks.map { ($0.id, $0) })
+                albums = file.albums
+                rebuildIndex()
+            } else {
+                // The ordinary path keeps an unreadable file aside and explains what happened.
+                load()
+            }
+            isLoaded = true
+            completion()
+            // Files opened from Finder while the collection was still loading.
+            if let urls = pendingOpen {
+                pendingOpen = nil
+                importURLs(urls, thenPlay: true)
+            }
+        }
+    }
+
     func scheduleSave() {
         pendingSave?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.saveNow() }
+            MainActor.assumeIsolated { self?.saveInBackground() }
         }
         pendingSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
+    /// Flush on quit, after all queued saves, while the app can still finish a write.
     func saveNow() {
+        let write = prepareSave()
+        if let error = saveQueue.sync(execute: write) { notice = error }
+    }
+
+    private func saveInBackground(completion: (@MainActor @Sendable () -> Void)? = nil) {
+        let write = prepareSave()
+        let revision = saveRevision
+        saveQueue.async { [weak self] in
+            let error = write()
+            Task { @MainActor in
+                if let self, self.saveRevision == revision, let error { self.notice = error }
+                completion?()
+            }
+        }
+    }
+
+    private func prepareSave() -> @Sendable () -> String? {
+        guard isLoaded else { return { nil } }
         pendingSave?.cancel()
         pendingSave = nil
-        let file = LibraryFile(version: 1, albums: albums, tracks: Array(tracks.values))
-        do {
-            let data = try JSONEncoder().encode(file)
-            try data.write(to: libraryURL, options: .atomic)
-        } catch {
-            notice = "Couldn’t save your collection: \(error.localizedDescription)"
+        saveRevision += 1
+        let albums = albums
+        let tracks = tracks
+        let url = libraryURL
+        return {
+            do {
+                let file = LibraryFile(version: 1, albums: albums, tracks: Array(tracks.values))
+                try JSONEncoder().encode(file).write(to: url, options: .atomic)
+                return nil
+            } catch {
+                return "Couldn’t save your collection: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func finishBackgroundSave() async {
+        await withCheckedContinuation { continuation in
+            saveInBackground { continuation.resume() }
         }
     }
 
@@ -232,11 +440,19 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func importURLs(_ urls: [URL]) {
+    /// `thenPlay` is for files opened from Finder: they are added (if new) and then played.
+    func importURLs(_ urls: [URL], thenPlay: Bool = false) {
+        guard isLoaded else {
+            if thenPlay { pendingOpen = urls } else { notice = "Your collection is still opening. Try again in a moment." }
+            return
+        }
         guard importProgress == nil else {
             notice = "An import is already running. Try again when it finishes."
             return
         }
+        // Re-importing removed music would otherwise collide with an Undo.
+        finalizeUndo()
+        playWhenImported = thenPlay
         importProgress = ImportProgress(done: 0, total: 0, current: "Looking for audio files…")
         Task { await runImport(urls) }
     }
@@ -280,6 +496,8 @@ final class LibraryStore: ObservableObject {
     }
 
     private func runImport(_ urls: [URL]) async {
+        let playAfter = playWhenImported
+        playWhenImported = false
         extraArtworkChecked = []
         defer { extraArtworkChecked = [] }
         let found = await Task.detached(priority: .userInitiated) { Self.enumerate(urls) }.value
@@ -310,6 +528,7 @@ final class LibraryStore: ObservableObject {
                 knownPaths.insert(path)
                 knownFingerprints.insert(fingerprint)
                 let (albumID, trackID) = await add(meta: meta, url: url, isDemo: false)
+                if meta.titleMayBeTruncated { report.possibleTruncatedTitles.append(trackID) }
                 addedTracks.insert(trackID)
                 touchedAlbums.insert(albumID)
                 report.albums.insert(albumID)
@@ -322,7 +541,7 @@ final class LibraryStore: ObservableObject {
         }
         for id in touchedAlbums { finalizeAlbum(id) }
         rebuildIndex()
-        saveNow()
+        await finishBackgroundSave()
         // Organize after the albums are settled, so folders use the final album artist
         // (for example "Various Artists") rather than each track's own.
         if let media, media.keepOrganized, !addedTracks.isEmpty {
@@ -334,6 +553,10 @@ final class LibraryStore: ObservableObject {
         importProgress = nil
         lastReport = report
         if report.added > 0 { Announcer.announce(report.headline) }
+        if playAfter {
+            let ids = tracksToPlay(opened: urls, report: report)
+            if !ids.isEmpty { onOpened?(ids) }
+        }
     }
 
     nonisolated static func fingerprint(_ m: ParsedMetadata) -> String {
@@ -511,6 +734,104 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    // MARK: Volume analysis and leveling (mp3gain / aacgain)
+
+    /// True while volume work is running, which can be stopped between songs.
+    @Published private(set) var volumeWorkRunning = false
+    private var volumeStopRequested = false
+
+    /// Measures the albums' MP3 and AAC files with the installed mp3gain and aacgain
+    /// tools, changes the volume stored in them, or undoes earlier changes. Anything
+    /// that rewrites the user's audio files asks first; analysis only reads them.
+    func levelVolume(_ ids: [UUID], _ action: VolumeGain.Action) {
+        runVolume(ids.compactMap { album($0) }.filter { !$0.isDemo }.map { (title: $0.title, tracks: tracks(of: $0)) }, action)
+    }
+
+    /// The same for songs on their own, each one by itself.
+    func levelVolume(tracks ids: [UUID], _ action: VolumeGain.Action) {
+        runVolume(ids.compactMap { tracks[$0] }.filter { !$0.isDemo }.map { (title: $0.title, tracks: [$0]) }, action)
+    }
+
+    func stopVolumeWork() {
+        if volumeWorkRunning { volumeStopRequested = true }
+    }
+
+    private func runVolume(_ groups: [(title: String, tracks: [Track])], _ action: VolumeGain.Action) {
+        guard importProgress == nil else {
+            notice = "Cover Flow is busy importing or organizing. Try again when it finishes."
+            return
+        }
+        let tools = VolumeGain.installedTools()
+        guard !tools.isEmpty else {
+            notice = "Volume analysis and leveling use the rsgain, mp3gain and aacgain tools, and none is installed. \(VolumeGain.installHint)"
+            return
+        }
+        let plan = VolumeGain.plan(albums: groups.map { (title: $0.title, files: $0.tracks.map(\.fileURL)) }, action: action, tools: tools)
+        let target = VolumeGain.target
+        guard !plan.jobs.isEmpty else {
+            notice = VolumeGain.summary(action, plan: plan, outcome: VolumeGain.Outcome(), target: target)
+            return
+        }
+        guard VolumeGain.confirm(action, plan: plan, target: target) else { return }
+        var owners: [URL: [UUID]] = [:]
+        for track in groups.flatMap(\.tracks) { owners[track.fileURL, default: []].append(track.id) }
+        // Analysis only reads, so a few albums are measured at once. Changes go one at a time.
+        let width = action == .analyze ? max(1, min(4, ProcessInfo.processInfo.activeProcessorCount / 2)) : 1
+        let jobs = plan.jobs
+        volumeStopRequested = false
+        volumeWorkRunning = true
+        importProgress = ImportProgress(done: 0, total: jobs.count, current: jobs[0].name, activity: action.activity)
+        Task {
+            var outcome = VolumeGain.Outcome()
+            var done = 0
+            while done < jobs.count, !volumeStopRequested {
+                let batch = Array(jobs[done..<min(done + width, jobs.count)])
+                let runs = batch.map { job in Task.detached { VolumeGain.run(job, action: action, target: target) } }
+                for (job, run) in zip(batch, runs) {
+                    importProgress = ImportProgress(done: done, total: jobs.count, current: job.name, activity: action.activity)
+                    let report = await run.value
+                    outcome = outcome + report.outcome
+                    recordVolume(report, files: job.files, action: action, owners: owners)
+                    done += 1
+                }
+            }
+            importProgress = nil
+            volumeWorkRunning = false
+            let summary = VolumeGain.summary(action, plan: plan, outcome: outcome, target: target)
+            notice = done < jobs.count ? "Stopped after \(done) of \(jobs.count). \(summary)" : summary
+        }
+    }
+
+    /// Keeps what a run measured, and carries its changes into what was measured before.
+    private func recordVolume(_ report: VolumeGain.Report, files: [URL], action: VolumeGain.Action, owners: [URL: [UUID]]) {
+        var updated = tracks
+        var changed = false
+        var movedAlbums = Set<UUID>()
+        for file in files {
+            for id in owners[file] ?? [] {
+                guard var track = updated[id] else { continue }
+                let reading = report.reading(for: file, old: track.volume)
+                if reading != track.volume {
+                    track.volume = reading
+                    updated[id] = track
+                    changed = true
+                }
+                if report.movedAlone(file, action: action), let albumID = trackToAlbum[id] { movedAlbums.insert(albumID) }
+            }
+        }
+        // A song that moved on its own no longer stands where its album was measured.
+        for id in movedAlbums.flatMap({ album($0)?.trackIDs ?? [] }) {
+            guard var track = updated[id], track.volume?.albumGain != nil || track.volume?.albumPeak != nil else { continue }
+            track.volume?.albumGain = nil
+            track.volume?.albumPeak = nil
+            updated[id] = track
+            changed = true
+        }
+        guard changed else { return }
+        tracks = updated
+        scheduleSave()
+    }
+
     /// Downloads online back/disc art the album lacks. Nil when no confident match.
     private func downloadExtraArt(_ album: Album, fanartKey: String?) async throws -> Int? {
         let client = MusicLookupClient.shared
@@ -594,7 +915,7 @@ final class LibraryStore: ObservableObject {
         for (id, url) in outcome.moved {
             tracks[id]?.fileURL = url
         }
-        if !outcome.moved.isEmpty { saveNow() }
+        if !outcome.moved.isEmpty { await finishBackgroundSave() }
         return outcome
     }
 
@@ -680,8 +1001,10 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func updateAlbum(_ id: UUID, title: String, artist: String, year: String, genre: String, trackEdits: [TrackEdit]) {
+    func updateAlbum(_ id: UUID, title: String, artist: String, year: String, genre: String, trackEdits: [TrackEdit],
+                     albumArtist: String? = nil) {
         guard let i = albumIndex[id] else { return }
+        beginUndoable("Edited album info")
         let oldAlbum = albums[i]
         let oldTracks = Dictionary(uniqueKeysWithValues: tracks(of: oldAlbum).map { ($0.id, $0) })
         albums[i].title = title.nonEmpty ?? albums[i].title
@@ -690,7 +1013,7 @@ final class LibraryStore: ObservableObject {
         albums[i].genre = genre.nonEmpty
         albums[i].userEdited = true
         albums[i].missingMetadata = false
-        for edit in trackEdits {
+        for edit in trackEdits where oldTracks[edit.id] != nil {
             guard var t = tracks[edit.id] else { continue }
             t.title = edit.title.nonEmpty ?? t.title
             t.trackNumber = Int(edit.trackNumber.trimmingCharacters(in: .whitespaces))
@@ -700,6 +1023,12 @@ final class LibraryStore: ObservableObject {
             t.missingMetadata = false
             tracks[t.id] = t
         }
+        if let albumArtist {
+            for trackID in oldAlbum.trackIDs {
+                tracks[trackID]?.albumArtist = albumArtist.nonEmpty
+            }
+            regroupAlbum(id)
+        }
         finalizeAlbum(id)
         rebuildIndex()
         scheduleSave()
@@ -708,11 +1037,11 @@ final class LibraryStore: ObservableObject {
         // each track's title and numbers as shown in the editor.
         let edited = Set(trackEdits.map(\.id))
         var changes: [(url: URL, fields: [String: String])] = []
-        for track in tracks(of: album) where !track.isDemo {
+        for track in tracks(of: album) where !track.isDemo && oldTracks[track.id] != nil {
             let old = oldTracks[track.id]
             var fields: [String: String] = [:]
             if album.title != oldAlbum.title { Self.put("ALBUM", album.title, was: oldAlbum.title, into: &fields) }
-            if album.artist != oldAlbum.artist { Self.put("ALBUMARTIST", album.artist, was: oldAlbum.artist, into: &fields) }
+            if albumArtist != nil { Self.put("ALBUMARTIST", track.albumArtist, was: old?.albumArtist, into: &fields) }
             if album.year != oldAlbum.year { Self.put("DATE", album.year.map(String.init), was: oldAlbum.year.map(String.init), into: &fields) }
             if album.genre != oldAlbum.genre { Self.put("GENRE", album.genre, was: oldAlbum.genre, into: &fields) }
             if track.artist != old?.artist { Self.put("ARTIST", track.artist, was: old?.artist, into: &fields) }
@@ -726,18 +1055,56 @@ final class LibraryStore: ObservableObject {
         saveTagsToFiles(changes)
     }
 
+    /// Re-key explicitly edited album artists and join entries with the same title/artist.
+    /// Retains the edited entry’s identity and artwork, and preserves the other entry’s extras.
+    private func regroupAlbum(_ id: UUID) {
+        guard let i = albums.firstIndex(where: { $0.id == id }),
+              let first = albums[i].trackIDs.first.flatMap({ tracks[$0] }) else { return }
+        let artist = first.albumArtist?.nonEmpty
+        guard albums[i].trackIDs.allSatisfy({ tracks[$0]?.albumArtist?.nonEmpty?.normalizedKey == artist?.normalizedKey }) else { return }
+        let who = artist?.normalizedKey ?? "dir:" + first.fileURL.deletingLastPathComponent().path
+        let key = "album:" + albums[i].title.normalizedKey + "|" + who
+        var merged = albums[i]
+        merged.groupKey = key
+        let matches = albums.filter { candidate in
+            candidate.id != id && candidate.groupKey == key && candidate.isDemo == merged.isDemo
+                && candidate.title.normalizedKey == merged.title.normalizedKey
+                && candidate.trackIDs.allSatisfy { tracks[$0]?.albumArtist?.nonEmpty?.normalizedKey == artist?.normalizedKey }
+        }
+        for other in matches {
+            merged.trackIDs.append(contentsOf: other.trackIDs.filter { !merged.trackIDs.contains($0) })
+            if merged.artworkFile == nil {
+                merged.artworkFile = other.artworkFile
+                merged.artworkPixelWidth = other.artworkPixelWidth
+                merged.artworkPixelHeight = other.artworkPixelHeight
+                merged.artworkVersion = other.artworkVersion
+                merged.tintHex = other.tintHex
+            }
+            merged.appearance = merged.appearance ?? other.appearance
+            let extras = merged.extraImages ?? []
+            merged.extraImages = extras + (other.extraImages ?? []).filter { !extras.contains($0) }
+            merged.dateAdded = min(merged.dateAdded, other.dateAdded)
+            merged.lastPlayed = [merged.lastPlayed, other.lastPlayed].compactMap { $0 }.max()
+        }
+        albums[i] = merged
+        let removed = Set(matches.map(\.id))
+        albums.removeAll { removed.contains($0.id) }
+    }
+
     /// Edit Track Info: changes one track in the library, and in the audio file's tags
     /// when "Save edits to audio files" is on.
     /// Empty title or artist keeps the current value; numbers that don't parse are cleared.
     func updateTrack(_ id: UUID, title: String, artist: String, trackNumber: String, discNumber: String,
-                     year: String, genre: String) {
+                     year: String, genre: String, albumArtist: String? = nil) {
         guard var t = tracks[id] else { return }
+        beginUndoable("Edited track info")
         let old = t
         func number(_ s: String) -> Int? {
             Int(s.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil }
         }
         t.title = title.nonEmpty ?? t.title
         t.artist = artist.nonEmpty ?? t.artist
+        if let albumArtist { t.albumArtist = albumArtist.nonEmpty }
         t.trackNumber = number(trackNumber)
         t.discNumber = number(discNumber)
         t.year = number(year)
@@ -745,6 +1112,7 @@ final class LibraryStore: ObservableObject {
         t.missingMetadata = false
         tracks[id] = t
         if let albumID = trackToAlbum[id] {
+            if albumArtist != nil { regroupAlbum(albumID) }
             // Re-sort by the new numbers and settle the album artist (it becomes
             // "Various Artists" if the tracks now disagree, unless the album was edited).
             finalizeAlbum(albumID)
@@ -755,6 +1123,7 @@ final class LibraryStore: ObservableObject {
         var fields: [String: String] = [:]
         Self.put("TITLE", t.title, was: old.title, into: &fields)
         Self.put("ARTIST", t.artist, was: old.artist, into: &fields)
+        if albumArtist != nil { Self.put("ALBUMARTIST", t.albumArtist, was: old.albumArtist, into: &fields) }
         Self.put("TRACKNUMBER", t.trackNumber.map(String.init), was: old.trackNumber.map(String.init), into: &fields)
         Self.put("DISCNUMBER", t.discNumber.map(String.init), was: old.discNumber.map(String.init), into: &fields)
         Self.put("DATE", t.year.map(String.init), was: old.year.map(String.init), into: &fields)
@@ -936,47 +1305,114 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Removes collection entries without deleting the user's original audio files.
-    func removeTracks(_ ids: Set<UUID>) {
+    func removeTracks(_ ids: Set<UUID>, undoable: Bool = false) {
         let removed = ids.intersection(tracks.keys)
         guard !removed.isEmpty else { return }
+        if undoable {
+            let only = removed.count == 1 ? removed.first.flatMap { tracks[$0] } : nil
+            beginUndoable(only.map { "Removed “\($0.title)”" } ?? "Removed \(removed.count) tracks")
+        } else {
+            finalizeUndo()
+        }
         let affectedAlbums = Set(removed.compactMap { trackToAlbum[$0] })
         for id in removed {
             if let track = tracks[id], track.isDemo {
-                try? FileManager.default.removeItem(at: track.fileURL)
+                if undoable { undoState?.removedDemoTracks.append(track) }
+                else { try? FileManager.default.removeItem(at: track.fileURL) }
             }
             tracks[id] = nil
         }
         for index in albums.indices where affectedAlbums.contains(albums[index].id) {
             albums[index].trackIDs.removeAll { removed.contains($0) }
             if albums[index].trackIDs.isEmpty {
-                artwork.remove(file: albums[index].artworkFile)
-                artwork.removeExtras(albums[index].extraImages ?? [])
+                if undoable {
+                    undoState?.removedAlbums.append(albums[index])
+                } else {
+                    artwork.remove(file: albums[index].artworkFile)
+                    artwork.removeExtras(albums[index].extraImages ?? [])
+                }
             }
         }
         albums.removeAll { affectedAlbums.contains($0.id) && $0.trackIDs.isEmpty }
         for id in affectedAlbums { finalizeAlbum(id) }
         rebuildIndex()
-        saveNow()
+        saveInBackground()
         onTracksRemoved?(removed)
     }
 
     /// Removes albums from the collection. Audio files on disk are not touched (except generated demo audio).
-    func removeAlbums(_ ids: Set<UUID>, deleteDemoAudio: Bool = true) {
+    /// With `undoable`, artwork and demo audio are kept until the removal is finalized,
+    /// so `undoLastAction()` can restore the albums exactly as they were.
+    func removeAlbums(_ ids: Set<UUID>, deleteDemoAudio: Bool = true, undoable: Bool = false) {
         let removing = albums.filter { ids.contains($0.id) }
+        if undoable, !removing.isEmpty {
+            beginUndoable(removing.count == 1 ? "Removed “\(removing[0].title)”" : "Removed \(removing.count) albums")
+            undoState?.removedAlbums = removing
+        } else {
+            finalizeUndo()
+        }
         var removedTracks = Set<UUID>()
         for album in removing {
-            artwork.remove(file: album.artworkFile)
-            artwork.removeExtras(album.extraImages ?? [])
+            if !undoable {
+                artwork.remove(file: album.artworkFile)
+                artwork.removeExtras(album.extraImages ?? [])
+            }
             for t in album.trackIDs {
-                if deleteDemoAudio, let track = tracks[t], track.isDemo { try? FileManager.default.removeItem(at: track.fileURL) }
+                if let track = tracks[t], track.isDemo, deleteDemoAudio {
+                    if undoable { undoState?.removedDemoTracks.append(track) }
+                    else { try? FileManager.default.removeItem(at: track.fileURL) }
+                }
                 tracks[t] = nil
                 removedTracks.insert(t)
             }
         }
         albums.removeAll { ids.contains($0.id) }
         rebuildIndex()
-        saveNow()
+        saveInBackground()
         if !removedTracks.isEmpty { onTracksRemoved?(removedTracks) }
+    }
+
+    private func beginUndoable(_ label: String) {
+        finalizeUndo()
+        undoState = UndoState(albums: albums, tracks: tracks)
+        undoableAction = label
+    }
+
+    /// Puts the collection back as it was before the last undoable change (a removal or an edit).
+    /// The queue is not restored, and tags already written into audio files stay as written.
+    func undoLastAction() {
+        guard let state = undoState else { return }
+        undoState = nil
+        undoableAction = nil
+        // Artwork that changed since stays as it is now: a replaced cover's old file is already gone.
+        var restored = state.albums
+        for index in restored.indices {
+            guard let current = album(restored[index].id) else { continue }
+            restored[index].artworkFile = current.artworkFile
+            restored[index].artworkPixelWidth = current.artworkPixelWidth
+            restored[index].artworkPixelHeight = current.artworkPixelHeight
+            restored[index].artworkVersion = current.artworkVersion
+            restored[index].tintHex = current.tintHex
+            restored[index].extraImages = current.extraImages
+            restored[index].appearance = current.appearance
+        }
+        tracks = state.tracks
+        albums = restored
+        rebuildIndex()
+        saveInBackground()
+        Announcer.announce("Undone")
+    }
+
+    /// Makes the last change permanent: deletes the artwork and generated demo audio of anything it removed.
+    func finalizeUndo() {
+        guard let state = undoState else { return }
+        undoState = nil
+        undoableAction = nil
+        for album in state.removedAlbums {
+            artwork.remove(file: album.artworkFile)
+            artwork.removeExtras(album.extraImages ?? [])
+        }
+        for track in state.removedDemoTracks { try? FileManager.default.removeItem(at: track.fileURL) }
     }
 
     func removeAll() {
@@ -997,6 +1433,7 @@ final class LibraryStore: ObservableObject {
 
     func addDemoCollection() {
         guard !isGeneratingDemo else { return }
+        finalizeUndo()
         isGeneratingDemo = true
         Task {
             let store = artwork
@@ -1017,7 +1454,7 @@ final class LibraryStore: ObservableObject {
                 albums.append(album)
             }
             rebuildIndex()
-            saveNow()
+            await finishBackgroundSave()
         }
     }
 

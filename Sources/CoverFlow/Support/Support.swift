@@ -64,11 +64,16 @@ extension NSColor {
 
 /// The visual system: a quiet near-black (or warm paper) base, one brass accent, hairlines.
 enum Palette {
+    /// System accessibility display settings (System Settings › Accessibility › Display).
+    static var increaseContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+    static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+    static var differentiateWithoutColor: Bool { NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor }
+
     static func base(_ s: ColorScheme) -> Color {
         s == .dark ? Color(red: 0.063, green: 0.063, blue: 0.071) : Color(red: 0.955, green: 0.945, blue: 0.925)
     }
     static func raised(_ s: ColorScheme) -> Color {
-        s == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05)
+        s == .dark ? Color.white.opacity(increaseContrast ? 0.14 : 0.07) : Color.black.opacity(increaseContrast ? 0.10 : 0.05)
     }
     static func raisedHover(_ s: ColorScheme) -> Color {
         s == .dark ? Color.white.opacity(0.13) : Color.black.opacity(0.09)
@@ -80,10 +85,12 @@ enum Palette {
         s == .dark ? Color(red: 0.10, green: 0.08, blue: 0.05) : .white
     }
     static func hairline(_ s: ColorScheme) -> Color {
-        s == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.09)
+        s == .dark ? Color.white.opacity(increaseContrast ? 0.36 : 0.09) : Color.black.opacity(increaseContrast ? 0.36 : 0.09)
     }
     static func bar(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.085, green: 0.085, blue: 0.095).opacity(0.92) : Color(red: 0.975, green: 0.968, blue: 0.952).opacity(0.94)
+        let solid = reduceTransparency || increaseContrast
+        return s == .dark ? Color(red: 0.085, green: 0.085, blue: 0.095).opacity(solid ? 1 : 0.92)
+            : Color(red: 0.975, green: 0.968, blue: 0.952).opacity(solid ? 1 : 0.94)
     }
 
     /// Turns an artwork's average colour into a quiet background tint that keeps text legible.
@@ -101,8 +108,24 @@ enum Palette {
     }
 }
 
+/// The text size chosen in Settings › Appearance. Fonts made with `Font.scaled` follow it.
+enum TextScale {
+    static let key = "textScale"
+    static var current: CGFloat {
+        let value = UserDefaults.standard.double(forKey: key)
+        return value >= 0.9 && value <= 1.5 ? CGFloat(value) : 1
+    }
+}
+
+extension Font {
+    /// A system font whose size follows the Text Size setting.
+    static func scaled(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: size * TextScale.current, weight: weight, design: design)
+    }
+}
+
 enum Typography {
-    static func albumTitle(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .serif) }
+    static func albumTitle(_ size: CGFloat) -> Font { .scaled(size: size, weight: .semibold, design: .serif) }
 }
 
 // MARK: - Button styles
@@ -122,7 +145,7 @@ struct PillButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 13, weight: .semibold))
+                .font(.scaled(size: 13, weight: .semibold))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .foregroundStyle(prominent ? Palette.onAccent(scheme) : Color.primary)
@@ -169,6 +192,12 @@ struct IconButtonStyle: ButtonStyle {
                                   ? AnyShapeStyle(Palette.accent(scheme).opacity(hover ? 1 : 0.92))
                                   : AnyShapeStyle(hover ? Palette.raisedHover(scheme) : Color.clear))
                 )
+                .overlay(alignment: .bottom) {
+                    // "On" must not depend on colour alone (Differentiate Without Colour).
+                    if active && Palette.differentiateWithoutColor {
+                        Capsule().fill(Palette.accent(scheme)).frame(width: size * 0.32, height: 2)
+                    }
+                }
                 .scaleEffect(configuration.isPressed ? 0.92 : 1)
                 .opacity(enabled ? 1 : 0.35)
                 .contentShape(Circle())
@@ -182,7 +211,7 @@ struct DemoChip: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         Text("DEMO")
-            .font(.system(size: 9.5, weight: .bold))
+            .font(.scaled(size: 11, weight: .bold))
             .tracking(1.2)
             .padding(.horizontal, 6)
             .padding(.vertical, 2.5)

@@ -71,12 +71,13 @@ final class ArtworkTagWriterTests: XCTestCase {
             let url = try copy(name)
             let before = try await MetadataReader.read(url)
             let audio = try audioPayload(try Data(contentsOf: url), extension: url.pathExtension)
-            let fields = ["TITLE": "New Title ✓", "ALBUM": "New Album", "TRACKNUMBER": "7", "GENRE": "Shoegaze"]
+            let fields = ["TITLE": "New Title ✓", "ALBUM": "New Album", "TRACKNUMBER": "7", "GENRE": "Shoegaze", "ALBUMARTIST": "Album Artist ✓"]
             do { XCTAssertTrue(try ArtworkTagWriter.writeTags(fields, at: url), name) }
             catch { XCTFail("\(name): \(error.localizedDescription)"); continue }
             let after = try await MetadataReader.read(url)
             XCTAssertEqual(after.title, "New Title ✓", name)
             XCTAssertEqual(after.album, "New Album", name)
+            XCTAssertEqual(after.albumArtist, "Album Artist ✓", name)
             XCTAssertEqual(after.trackNumber, 7, name)
             XCTAssertEqual(after.genre, "Shoegaze", name)
             XCTAssertEqual(after.artist, before.artist, name)
@@ -88,11 +89,11 @@ final class ArtworkTagWriterTests: XCTestCase {
             XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber, stamp, name)
         }
         // A cleared value removes the tag.
-        let flac = try copy("tags.flac")
-        XCTAssertTrue(try ArtworkTagWriter.writeTags(["GENRE": "Shoegaze"], at: flac))
-        XCTAssertTrue(try ArtworkTagWriter.writeTags(["GENRE": ""], at: flac))
+        let flac = directory.appendingPathComponent("tags.flac")
+        XCTAssertTrue(try ArtworkTagWriter.writeTags(["GENRE": "", "ALBUMARTIST": ""], at: flac))
         let cleared = try await MetadataReader.read(flac)
         XCTAssertNil(cleared.genre)
+        XCTAssertNil(cleared.albumArtist)
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: directory.path).contains { $0.hasPrefix(".coverflow-") })
         let text = directory.appendingPathComponent("notes.txt")
         try Data("x".utf8).write(to: text)

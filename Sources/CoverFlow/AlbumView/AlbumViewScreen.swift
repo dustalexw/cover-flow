@@ -14,7 +14,10 @@ struct AlbumViewScreen: View {
     @FocusState private var focused: Bool
 
     private var immersive: Bool { controller.preset == .immersive }
-    private var autoHide: Bool { (controller.focusMode || immersive) && player.hasTrack }
+    /// Controls never fade while VoiceOver is running, so they stay reachable.
+    private var autoHide: Bool {
+        (controller.focusMode || immersive) && player.hasTrack && !NSWorkspace.shared.isVoiceOverEnabled
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -229,7 +232,7 @@ struct HeroArtwork: View {
     private var nothingPlaying: some View {
         VStack(spacing: 12) {
             Image(systemName: "opticaldisc")
-                .font(.system(size: 40, weight: .light))
+                .font(.scaled(size: 40, weight: .light))
                 .foregroundStyle(.secondary)
             Text("Nothing playing")
                 .font(Typography.albumTitle(18))
@@ -296,10 +299,10 @@ struct AlbumViewControls: View {
         VStack(alignment: align, spacing: 2) {
             if compact {
                 Text("Album View")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.scaled(size: 10, weight: .semibold))
                     .tracking(0.8)
                     .textCase(.uppercase)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .padding(.bottom, 1)
             }
             ScrollingTrackTitle(track?.title ?? "Nothing playing", alignment: align == .center ? .center : .leading)
@@ -310,7 +313,7 @@ struct AlbumViewControls: View {
                 .lineLimit(1)
             if immersive, let year = album?.year {
                 Text(String(year))
-                    .font(.system(size: 12.5))
+                    .font(.scaled(size: 12.5))
                     .foregroundStyle(.secondary)
             }
         }
@@ -328,7 +331,7 @@ struct AlbumViewTopBar: View {
         HStack(spacing: 6) {
             if !narrow {
                 Text("Album View")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.scaled(size: 11, weight: .semibold))
                     .tracking(0.6)
                     .textCase(.uppercase)
                     .foregroundStyle(.secondary)
@@ -341,7 +344,7 @@ struct AlbumViewTopBar: View {
                         Group {
                             if narrow { Image(systemName: p.symbol) } else { Text(p.title) }
                         }
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.scaled(size: 11, weight: .semibold))
                         .padding(.horizontal, narrow ? 7 : 9)
                         .padding(.vertical, 4)
                         .foregroundStyle(controller.preset == p ? Palette.onAccent(scheme) : Color.primary.opacity(0.85))
@@ -431,7 +434,7 @@ struct ResizeGrip: View {
             ResizeHandleView(controller: controller)
             Image(systemName: "arrow.up.left.and.arrow.down.right")
                 .rotationEffect(.degrees(90))
-                .font(.system(size: 10, weight: .bold))
+                .font(.scaled(size: 10, weight: .bold))
                 .foregroundStyle(.secondary)
                 .opacity(hover ? 0.95 : 0.45)
                 .allowsHitTesting(false)
@@ -535,7 +538,7 @@ private struct ImmersiveSceneStyleMenu: View {
             }
         } label: {
             Text("Scene: \(selected.label)")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.scaled(size: 11, weight: .semibold))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()

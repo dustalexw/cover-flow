@@ -30,11 +30,29 @@ struct SettingsView: View {
     @EnvironmentObject private var albumView: AlbumViewController
     @EnvironmentObject private var media: MediaLibrarySettings
     @State private var confirmClear = false
+    @AppStorage(TextScale.key) private var textScale = 1.0
     @State private var confirmOrganize = false
     @State private var organizeCount = 0
     @AppStorage(ExtraArtSettings.fanartKeyDefaultsKey) private var fanartKey = ""
     @AppStorage(LibraryStore.writeEditsDefaultsKey) private var writeEditsToFiles = false
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
+    @AppStorage(PlayerEngine.autoMixDefaultsKey) private var autoMix = true
+    @AppStorage(VolumeGain.targetDefaultsKey) private var gainTarget = VolumeGain.standardTarget
+    @AppStorage(ReplayGain.modeDefaultsKey) private var replayGainMode: ReplayGain.Mode = .track
+
+    private var gainToolsStatus: String {
+        let tools = VolumeGain.installedTools()
+        let how = "Right-click an album or a song and choose Volume › Analyze & Adjust to see what the tools measure in each song and level the ones you pick. MP3 and AAC files have the volume stored in them changed, without re-encoding, so they play the same everywhere. FLAC and other formats get ReplayGain tags instead, which Cover Flow applies as it plays. Undo Volume Changes puts a file back."
+        let found = VolumeGain.Tool.allCases.filter { tools[$0] != nil }.map(\.rawValue)
+        guard !found.isEmpty else {
+            return "Cover Flow measures and levels volume with the rsgain, mp3gain and aacgain tools, and none is installed yet. \(VolumeGain.installHint)"
+        }
+        var missing: [String] = []
+        if tools[.rsgain] == nil { missing.append("FLAC and other tagged formats need rsgain") }
+        if tools[.aacgain] == nil { missing.append(tools[.mp3gain] == nil ? "MP3 and AAC need aacgain" : "AAC needs aacgain") }
+        let installed = "Installed: \(found.joined(separator: ", "))."
+        return missing.isEmpty ? "\(installed) \(how)" : "\(installed) \(missing.joined(separator: "; ")). \(VolumeGain.installHint)"
+    }
 
     var body: some View {
         Form {
@@ -43,8 +61,23 @@ struct SettingsView: View {
                     ForEach(AppTheme.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                Picker("Text size", selection: $textScale) {
+                    Text("Standard").tag(1.0)
+                    Text("Large").tag(1.12)
+                    Text("Larger").tag(1.25)
+                }
+                .pickerStyle(.segmented)
                 Text("Dark lets covers stand out most. The background takes a quiet tint from the album you’re browsing.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section("Playback") {
+                Toggle("AutoMix", isOn: $autoMix)
+                Text(autoMix
+                     ? "Each song blends into the next like a DJ set. When two songs share a steady, compatible tempo their beats are matched and the basslines swapped; otherwise they crossfade. Albums played in order keep their gapless joins."
+                     : "Off: every song plays to its end and the next begins without a gap.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Album View") {
@@ -110,6 +143,37 @@ struct SettingsView: View {
 
             LastFmSettings()
 
+            Section("Volume Analysis & Leveling (ReplayGain, mp3gain & aacgain)") {
+                Stepper(value: $gainTarget, in: VolumeGain.targetRange, step: 1) {
+                    LabeledContent("Target volume", value: "\(Int(gainTarget)) dB")
+                }
+                Picker("ReplayGain when playing", selection: $replayGainMode) {
+                    ForEach(ReplayGain.Mode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text("Songs that carry ReplayGain tags are turned up or down as they play, to the target above, and never so far that they clip. Each Song evens out every song; Each Album evens out albums and keeps each one’s quiet and loud songs apart. The files aren’t changed, and a new choice takes effect from the next song.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(gainToolsStatus + " 89 dB is the standard target; higher is louder and more likely to be held back to avoid clipping.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Analyze Entire Collection") { library.levelVolume(library.albums.map(\.id), .analyze) }
+                    Button("Level Entire Collection…") { library.levelVolume(library.albums.map(\.id), .track) }
+                    Button("Undo for Entire Collection…") { library.levelVolume(library.albums.map(\.id), .undo) }
+                }
+                .disabled(library.importProgress != nil || library.albums.allSatisfy { $0.isDemo })
+                if library.volumeWorkRunning, let progress = library.importProgress {
+                    HStack {
+                        ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                        Button("Stop") { library.stopVolumeWork() }
+                    }
+                    Text("\(progress.activity): \(progress.done + 1) of \(progress.total). Stop finishes the songs in hand and leaves the rest as they are.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             Section("Editing") {
                 Toggle("Save album and track edits to the audio files", isOn: $writeEditsToFiles)
                 Text(writeEditsToFiles
@@ -131,7 +195,7 @@ struct SettingsView: View {
                     Text("• Artwork (originals, for sharp large covers) — Artwork folder")
                     Text("• Window layout and preferences — system preferences")
                 }
-                .font(.system(size: 12))
+                .font(.scaled(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 Button("Show Data Folder in Finder") {
@@ -141,7 +205,7 @@ struct SettingsView: View {
 
             Section("Demo Collection") {
                 Text("Five clearly labelled demo albums with original synthesized music and generated covers, made on this Mac. Remove them any time; your own music is unaffected.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .font(.scaled(size: 12)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button(library.hasDemoContent ? "Rebuild Demo Collection" : "Add Demo Collection") { library.addDemoCollection() }

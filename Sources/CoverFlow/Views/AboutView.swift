@@ -23,12 +23,12 @@ struct AboutView: View {
                     .shadow(color: Palette.accent(scheme).opacity(0.25), radius: 18, y: 6)
                     .accessibilityLabel("Cover Flow app icon")
                 Text("Cover Flow")
-                    .font(.system(size: 34, weight: .bold, design: .serif))
+                    .font(.scaled(size: 34, weight: .bold, design: .serif))
                     .foregroundStyle(Palette.accent(scheme))
                 Text("Browse your music by its covers.")
-                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                    .font(.scaled(size: 14)).foregroundStyle(.secondary)
                 Text("Version \(version) · Build \(build)")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .font(.scaled(size: 11, weight: .medium, design: .monospaced))
                     .padding(.horizontal, 12).padding(.vertical, 5)
                     .background(Palette.raised(scheme), in: Capsule())
                     .overlay(Capsule().strokeBorder(Palette.hairline(scheme)))
@@ -55,13 +55,13 @@ struct AboutView: View {
 
             VStack(spacing: 5) {
                 Text("Made by dustalexw")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.scaled(size: 12, weight: .medium))
                 Text("Powered by SwiftUI · AppKit · AVFoundation · Metal")
                 Link("Optional MilkDrop visuals by projectM · LGPL 2.1+", destination: URL(string: "https://github.com/projectM-visualizer/projectm")!)
                 Link("More audio formats by FFmpeg · LGPL 2.1+", destination: URL(string: "https://ffmpeg.org/")!)
                 Text("macOS 14 or later · Apple silicon + Intel")
             }
-            .font(.system(size: 11))
+            .font(.scaled(size: 11))
             .foregroundStyle(.secondary)
 
             Button("Close") { dismissWindow(id: "about") }
@@ -81,11 +81,11 @@ struct AboutView: View {
     private func feature(_ title: String, _ detail: String, icon: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 17)).foregroundStyle(Palette.accent(scheme))
+                .font(.scaled(size: 17)).foregroundStyle(Palette.accent(scheme))
                 .frame(width: 23).padding(.top, 2).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(title).font(.scaled(size: 13, weight: .semibold))
+                Text(detail).font(.scaled(size: 12)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

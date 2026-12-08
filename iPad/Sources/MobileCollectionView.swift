@@ -103,6 +103,13 @@ struct MobileCollectionView: View {
     .searchable(text: $search, prompt: "Albums, artists, and tracks")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
+        Button {
+          player.shuffleLibrary()
+        } label: {
+          Image(systemName: "shuffle").foregroundStyle(
+            player.libraryShuffle ? MobilePalette.brass : .primary)
+        }.disabled(library.albums.isEmpty).accessibilityLabel("Shuffle Library").accessibilityValue(
+          player.libraryShuffle ? "On" : "Off")
         Picker("Browse", selection: $browse) {
           Image(systemName: "rectangle.stack").tag("coverFlow")
           Image(systemName: "square.grid.2x2").tag("grid")

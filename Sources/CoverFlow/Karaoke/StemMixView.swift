@@ -42,7 +42,7 @@ struct StemMixView: View {
                 }.padding(.top, 8)
             }
         } label: {
-            Label("Stem Mix", systemImage: "slider.horizontal.3").font(.system(size: 14, weight: .semibold))
+            Label("Stem Mix", systemImage: "slider.horizontal.3").font(.scaled(size: 14, weight: .semibold))
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(Palette.raised(scheme).opacity(0.6))
@@ -53,7 +53,7 @@ struct StemMixView: View {
     private func row(_ stem: AudioStem) -> some View {
         VStack(spacing: 5) {
             HStack(spacing: 5) {
-                Label(stem.title, systemImage: stem.symbol).font(.system(size: 11, weight: .medium))
+                Label(stem.title, systemImage: stem.symbol).font(.scaled(size: 11, weight: .medium))
                 Spacer(minLength: 2)
                 Button { change { mix in
                     if !mix.muted.insert(stem).inserted { mix.muted.remove(stem) }
@@ -64,7 +64,7 @@ struct StemMixView: View {
                 Button { change { mix in
                     if !mix.solo.insert(stem).inserted { mix.solo.remove(stem) }
                 } } label: {
-                    Text("S").font(.system(size: 10, weight: .bold))
+                    Text("S").font(.scaled(size: 11, weight: .bold))
                         .foregroundStyle(player.stemMix.solo.contains(stem) ? Palette.accent(scheme) : .secondary)
                 }.help("Solo \(stem.title)").accessibilityLabel("Solo \(stem.title)")
                     .accessibilityValue(player.stemMix.solo.contains(stem) ? "On" : "Off")
@@ -74,7 +74,7 @@ struct StemMixView: View {
                     change { $0.levels[stem] = Float(value) }
                 }), in: 0...1).accessibilityLabel("\(stem.title) level")
                 Text("\(Int((player.stemMix.levels[stem] ?? 1) * 100))%")
-                    .font(.system(size: 9, design: .monospaced)).monospacedDigit().frame(width: 30)
+                    .font(.scaled(size: 9, design: .monospaced)).monospacedDigit().frame(width: 30)
             }
         }.padding(8)
             .background(.primary.opacity(player.stemMix.gain(stem) == 0 ? 0.02 : 0.05), in: RoundedRectangle(cornerRadius: 8))

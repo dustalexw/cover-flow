@@ -9,7 +9,13 @@ struct ImmersiveSceneLayout: Equatable {
         guard viewport.width.isFinite, viewport.height.isFinite, viewport.width >= 128, viewport.height >= 128,
               cover.minX.isFinite, cover.minY.isFinite, cover.width.isFinite, cover.height.isFinite,
               cover.width > 0, cover.height > 0 else { return nil }
-        let scale = min(2, 2160 / viewport.width, 1320 / viewport.height)
+        // Ordinary shapes keep the 2160 × 1320 canvas. Windows wider than 2:1 (21:9, 32:9) spend
+        // the same number of pixels on a wider, shorter scene instead of a narrow strip stretched out.
+        let wide = viewport.width > viewport.height * 2
+        let scale = wide
+            ? min(2, AlbumSceneGenerator.maxWidth / viewport.width, 1320 / viewport.height,
+                  (AlbumSceneGenerator.maxPixels / (viewport.width * viewport.height)).squareRoot())
+            : min(2, 2160 / viewport.width, 1320 / viewport.height)
         let size = CGSize(width: floor(viewport.width * scale), height: floor(viewport.height * scale))
         let bounds = CGRect(origin: .zero, size: size)
         let area = CGRect(x: floor(cover.minX * scale), y: floor(cover.minY * scale),

@@ -24,8 +24,15 @@ final class AppState: ObservableObject {
     @Published var detailAlbum: IDRef?
     @Published var editAlbum: IDRef?
     @Published var appearanceAlbum: IDRef?
+    /// The album whose Volume panel is open, and the song to select in it.
+    @Published var volumeAlbum: IDRef?
+    var volumeFocus: UUID?
     @Published var showQueue: Bool {
         didSet { UserDefaults.standard.set(showQueue, forKey: "showQueue") }
+    }
+    /// The artist list beside the collection.
+    @Published var showArtists: Bool {
+        didSet { UserDefaults.standard.set(showArtists, forKey: "showArtists") }
     }
     @Published var confirmRemoval: IDRef?
     /// Bumped to ask the browser to scroll to an album (e.g. "Show playing album").
@@ -39,6 +46,7 @@ final class AppState: ObservableObject {
         theme = AppTheme(rawValue: d.string(forKey: "theme") ?? "") ?? .dark
         browsedAlbumID = d.string(forKey: "browsedAlbum").flatMap(UUID.init(uuidString:))
         showQueue = d.bool(forKey: "showQueue")
+        showArtists = d.bool(forKey: "showArtists")
     }
 
     var colorScheme: ColorScheme? {
@@ -75,11 +83,13 @@ final class AppEnvironment {
     let state: AppState
     let albumView: AlbumViewController
     lazy var lyricsWindow = LyricsWindowController()
+    let playlists = PlaylistStore()
     let karaoke = KaraokeStore(directory: AppPaths.root.appendingPathComponent("Karaoke", isDirectory: true))
     lazy var karaokeWindow = KaraokeWindowController()
     lazy var visualizer = VisualizerController(player: player)
 
     private init() {
+        ReplayGain.install()
         artwork = ArtworkStore(directory: AppPaths.artwork)
         media = MediaLibrarySettings()
         library = LibraryStore(artwork: artwork, media: media)
@@ -87,13 +97,19 @@ final class AppEnvironment {
         player = PlayerEngine(library: library, scrobbler: lastfm)
         state = AppState()
         albumView = AlbumViewController()
-        library.load()
-        library.scanLibraryForLocalExtraArtOnce()
-        player.restore()
-        let d = UserDefaults.standard
-        if !d.bool(forKey: "didSeedDemo") {
-            d.set(true, forKey: "didSeedDemo")
-            if library.albums.isEmpty { library.addDemoCollection() }
+        library.onOpened = { [player] ids in player.setQueue(ids, startIndex: 0, autoplay: true) }
+        // Read the collection off the main thread so the window can appear first.
+        // Playback state isn't written until it has been restored from disk.
+        player.persistenceEnabled = false
+        library.loadInBackground { [library, player] in
+            library.scanLibraryForLocalExtraArtOnce()
+            player.restore()
+            player.persistenceEnabled = true
+            let d = UserDefaults.standard
+            if !d.bool(forKey: "didSeedDemo") {
+                d.set(true, forKey: "didSeedDemo")
+                if library.albums.isEmpty { library.addDemoCollection() }
+            }
         }
     }
 }
@@ -116,12 +132,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let env = AppEnvironment.shared
             env.player.saveNow()
             env.karaoke.cancel()
+            env.library.finalizeUndo()
             env.library.saveNow()
             env.albumView.persistOpenState()
         }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Audio files opened from Finder (double-click, Open With, or dropped on the Dock icon).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated { AppEnvironment.shared.library.importURLs(urls, thenPlay: true) }
+    }
+
+    /// Transport controls in the Dock icon's menu.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let playing = MainActor.assumeIsolated { AppEnvironment.shared.player.isPlaying }
+        let menu = NSMenu()
+        let items: [(String, Selector)] = [(playing ? "Pause" : "Play", #selector(dockPlayPause)),
+                                           ("Next Track", #selector(dockNext)),
+                                           ("Previous Track", #selector(dockPrevious))]
+        for (title, action) in items {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func dockPlayPause() { MainActor.assumeIsolated { AppEnvironment.shared.player.togglePlayPause() } }
+    @objc private func dockNext() { MainActor.assumeIsolated { AppEnvironment.shared.player.next() } }
+    @objc private func dockPrevious() { MainActor.assumeIsolated { AppEnvironment.shared.player.previous() } }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated {
@@ -151,10 +192,13 @@ private struct MainWindowReopenHandler: ViewModifier {
 struct CoverFlowApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let env = AppEnvironment.shared
+    @AppStorage(TextScale.key) private var textScale = 1.0
 
     var body: some Scene {
         Window("Cover Flow", id: "main") {
             RootView()
+                // Rebuild the window's views when the text size changes, so every label picks it up.
+                .id(textScale)
                 .environmentObject(env.library)
                 .environmentObject(env.player)
                 .environmentObject(env.state)
@@ -165,8 +209,17 @@ struct CoverFlowApp: App {
         .defaultSize(width: 1220, height: 820)
         .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
-            AppCommands(player: env.player, state: env.state, library: env.library, albumView: env.albumView)
+            AppCommands(player: env.player, state: env.state, library: env.library, albumView: env.albumView,
+                        playlists: env.playlists)
         }
+
+        Window("Playlists", id: "playlists") {
+            PlaylistsView(store: env.playlists)
+                .environmentObject(env.library)
+                .environmentObject(env.player)
+                .environmentObject(env.state)
+        }
+        .defaultSize(width: 780, height: 520)
 
         // A value-based group opens only on request and reuses the About window.
         WindowGroup("About Cover Flow", id: "about", for: String.self) { _ in
@@ -194,7 +247,13 @@ struct AppCommands: Commands {
     @ObservedObject var state: AppState
     @ObservedObject var library: LibraryStore
     @ObservedObject var albumView: AlbumViewController
+    @ObservedObject var playlists: PlaylistStore
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
+    @AppStorage("gridCoverSize") private var gridCoverSize = 240.0
+
+    private func available(_ playlist: Playlist) -> [UUID] {
+        playlist.trackIDs.filter { library.track($0) != nil }
+    }
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -226,6 +285,12 @@ struct AppCommands: Commands {
                 .keyboardShortcut("4")
             Button("Karaoke") { AppEnvironment.shared.karaokeWindow.show() }
                 .keyboardShortcut("5")
+            Button("Larger Grid Covers") { gridCoverSize = min(400, gridCoverSize + 40) }
+                .keyboardShortcut("=")
+                .disabled(gridCoverSize >= 400)
+            Button("Smaller Grid Covers") { gridCoverSize = max(160, gridCoverSize - 40) }
+                .keyboardShortcut("-")
+                .disabled(gridCoverSize <= 160)
             Button("Search Music") { state.searchFocusRequest += 1 }
                 .keyboardShortcut("f")
             Menu("Sort By") {
@@ -241,6 +306,8 @@ struct AppCommands: Commands {
                 ForEach(CoverTurnStyle.allCases) { Text($0.label).tag($0) }
             }
             Divider()
+            Button(state.showArtists ? "Hide Artists" : "Show Artists") { state.showArtists.toggle() }
+                .keyboardShortcut("7")
             Button(state.showQueue ? "Hide Queue" : "Show Queue") { state.showQueue.toggle() }
                 .keyboardShortcut("u")
             Button("Show Playing Album") { state.reveal(player.currentAlbumID) }
@@ -255,6 +322,44 @@ struct AppCommands: Commands {
                 Button("Immersive") { albumView.apply(.immersive) }.keyboardShortcut("3", modifiers: [.command, .option])
             }
             Divider()
+        }
+
+        CommandGroup(after: .undoRedo) {
+            Button(library.undoableAction.map { "Undo: \($0)" } ?? "Undo Collection Change") { library.undoLastAction() }
+                .keyboardShortcut("z", modifiers: [.command, .option])
+                .disabled(library.undoableAction == nil)
+        }
+
+        CommandMenu("Playlists") {
+            Button("Show Playlists") { openWindow(id: "playlists") }
+                .keyboardShortcut("6")
+            Button("New Playlist from Queue…") {
+                if let name = PlaylistStore.promptForName(suggested: player.currentAlbum?.title ?? "New Playlist") {
+                    playlists.create(name: name, trackIDs: player.queue)
+                }
+            }
+            .disabled(player.queue.isEmpty)
+            if !playlists.playlists.isEmpty { Divider() }
+            ForEach(playlists.playlists) { playlist in
+                let tracks = available(playlist)
+                Menu("\(playlist.name) (\(tracks.count))") {
+                    Button("Play") { player.setQueue(tracks, startIndex: 0, autoplay: true) }
+                        .disabled(tracks.isEmpty)
+                    Button("Shuffle") { player.setQueue(tracks, startIndex: 0, autoplay: true, shuffled: true) }
+                        .disabled(tracks.isEmpty)
+                    Button("Play Next") { player.playNext(tracks) }
+                        .disabled(tracks.isEmpty)
+                    Button("Add to Queue") { player.addToQueue(tracks) }
+                        .disabled(tracks.isEmpty)
+                    Divider()
+                    Button("Rename…") {
+                        if let name = PlaylistStore.promptForName(suggested: playlist.name, title: "Rename Playlist") {
+                            playlists.rename(playlist.id, to: name)
+                        }
+                    }
+                    Button("Delete Playlist", role: .destructive) { playlists.delete(playlist.id) }
+                }
+            }
         }
 
         CommandMenu("Controls") {
@@ -284,6 +389,9 @@ struct AppCommands: Commands {
             Divider()
             Button(player.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On") { player.toggleShuffle() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
+            Button("Shuffle Library") { player.shuffleLibrary() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(library.albums.isEmpty)
             Button(player.repeatMode.next.label) { player.cycleRepeat() }
                 .keyboardShortcut("r", modifiers: [.command, .control])
         }

@@ -14,8 +14,8 @@ struct ArtworkView: View {
     private var key: String { album.map { "\($0.artworkKey)@\(ArtworkStore.bucket(for: pointSize * displayScale))" } ?? "none" }
 
     var body: some View {
-        let cached = album.flatMap { library.artwork.cachedThumbnail($0, pixels: pointSize * displayScale) }
-        let image = (loaded?.key == key ? loaded?.image : nil) ?? cached
+        let image = (loaded?.key == key ? loaded?.image : nil)
+            ?? album.flatMap { library.artwork.cachedThumbnail($0, pixels: pointSize * displayScale) }
         ZStack {
             if let image {
                 Image(nsImage: image)
@@ -38,8 +38,10 @@ struct ArtworkView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .task(id: key) {
-            guard let album, album.hasArtwork, cached == nil else { return }
-            if let img = await library.artwork.thumbnail(album, pixels: pointSize * displayScale) {
+            guard let album, album.hasArtwork, loaded?.key != key else { return }
+            if let image = image ?? library.artwork.cachedThumbnail(album, pixels: pointSize * displayScale) {
+                loaded = (key, image)
+            } else if let img = await library.artwork.thumbnail(album, pixels: pointSize * displayScale) {
                 withAnimation(.easeOut(duration: 0.2)) { loaded = (key, img) }
             }
         }
@@ -104,13 +106,20 @@ struct TintBackground: View {
 
     var body: some View {
         let tint = Palette.tint(hex: tintHex, scheme: scheme)
-        ZStack {
-            Palette.base(scheme)
-            if let tint {
-                RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.42 : 0.30), tint.opacity(0)],
-                               center: UnitPoint(x: 0.5, y: 0.18), startRadius: 0, endRadius: 900)
-                LinearGradient(colors: [tint.opacity(scheme == .dark ? 0.10 : 0.08), .clear], startPoint: .top, endPoint: .bottom)
+        GeometryReader { geo in
+            ZStack {
+                Palette.base(scheme)
+                if let tint {
+                    // Stretch the glow sideways on wide windows (21:9, 32:9) so it reaches
+                    // the edges while keeping the same fall-off from top to bottom.
+                    RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.42 : 0.30), tint.opacity(0)],
+                                   center: UnitPoint(x: 0.5, y: 0.18), startRadius: 0, endRadius: 900)
+                        .scaleEffect(x: max(1, geo.size.width / 1200), y: 1)
+                    LinearGradient(colors: [tint.opacity(scheme == .dark ? 0.10 : 0.08), .clear], startPoint: .top, endPoint: .bottom)
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
         .animation(.easeInOut(duration: 0.9), value: tintHex)
         .ignoresSafeArea()

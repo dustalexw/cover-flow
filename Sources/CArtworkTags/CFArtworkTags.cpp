@@ -235,3 +235,32 @@ bool cf_tags_write(const char *path, const char *const *keys, const char *const 
     } catch(const std::exception &e) { return fail(e.what()); }
     catch(...) { return fail("Unexpected error writing tags."); }
 }
+
+bool cf_tags_read(const char *path, const char *const *keys, size_t count, char *values, size_t valueSize) {
+    if(!path || !keys || !values || !valueSize) return false;
+    std::memset(values, 0, count * valueSize);
+    try {
+        TagLib::FileRef ref(path, false);
+        if(ref.isNull() || !ref.file()->isValid()) return false;
+        TagLib::PropertyMap properties;
+        // mp3gain leaves its own figures in an MP3's APE tag; those describe what it has
+        // already done to the audio, not a gain still to apply.
+        if(auto mp3 = dynamic_cast<TagLib::MPEG::File *>(ref.file())) {
+            if(auto tag = mp3->ID3v2Tag(false)) properties = tag->properties();
+        } else {
+            properties = ref.file()->properties();
+        }
+        for(const auto &entry : properties) {
+            if(entry.second.isEmpty()) continue;
+            // An MP4 freeform atom may keep its "----:com.apple.iTunes:" prefix.
+            TagLib::String name = entry.first.upper();
+            const int colon = name.rfind(":");
+            if(colon >= 0) name = name.substr(colon + 1);
+            for(size_t i = 0; i < count; ++i) {
+                if(!keys[i] || values[i * valueSize] || name != TagLib::String(keys[i], TagLib::String::UTF8).upper()) continue;
+                std::snprintf(values + i * valueSize, valueSize, "%s", entry.second.front().to8Bit(true).c_str());
+            }
+        }
+        return true;
+    } catch(...) { return false; }
+}

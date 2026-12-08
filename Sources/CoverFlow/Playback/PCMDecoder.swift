@@ -10,6 +10,24 @@ final class PlaybackCancellation: @unchecked Sendable {
     func check() throws { if isCancelled { throw CancellationError() } }
 }
 
+/// A per-file playback gain, such as ReplayGain. The app supplies the lookup; until it
+/// does, every file plays exactly as it is.
+enum PlaybackGain {
+    private static let lock = NSLock()
+    private static var lookup: (@Sendable (URL) -> Float)?
+
+    static var provider: (@Sendable (URL) -> Float)? {
+        get { lock.lock(); defer { lock.unlock() }; return lookup }
+        set { lock.lock(); lookup = newValue; lock.unlock() }
+    }
+
+    /// What to multiply the file's samples by. May read the file's tags, so call it off the main thread.
+    static func factor(for url: URL) -> Float {
+        guard let factor = provider?(url), factor.isFinite, factor > 0 else { return 1 }
+        return factor
+    }
+}
+
 /// Decodes a bounded amount of audio off the main thread. Every track uses the same
 /// output format so the player node can join buffers without restarting the device.
 actor PCMDecoder {
@@ -31,11 +49,14 @@ actor PCMDecoder {
     private let input: AVAudioPCMBuffer
     private let totalOutputFrames: AVAudioFramePosition
     private var emittedFrames: AVAudioFramePosition = 0
+    /// Every sample is multiplied by this on the way out.
+    private let gain: Float
     let duration: Double
 
-    init(url: URL, start: Double = 0, sampleRate: Double = PCMDecoder.sampleRate,
+    init(url: URL, start: Double = 0, sampleRate: Double = PCMDecoder.sampleRate, gain: Float = 1,
          cancellation: PlaybackCancellation? = nil) throws {
         self.cancellation = cancellation
+        self.gain = gain
         try cancellation?.check()
         guard start.isFinite, sampleRate.isFinite, sampleRate > 0,
               let target = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else {
@@ -123,6 +144,12 @@ actor PCMDecoder {
         }
         try cancellation?.check()
         guard output.frameLength > 0 else { return nil }
+        if gain != 1, let channels = output.floatChannelData {
+            for channel in 0..<Int(output.format.channelCount) {
+                let samples = UnsafeMutableBufferPointer(start: channels[channel], count: Int(output.frameLength))
+                for index in samples.indices { samples[index] *= gain }
+            }
+        }
         emittedFrames += AVAudioFramePosition(output.frameLength)
         return Chunk(buffer: output, isLast: emittedFrames >= totalOutputFrames)
     }

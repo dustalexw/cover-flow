@@ -9,7 +9,7 @@ final class TrackRemovalTests: XCTestCase {
     }
 
     @MainActor
-    func testRemovalPersistsAndNotifiesPlayerWithOnlyKnownTracks() throws {
+    func testRemovalPersistsAndNotifiesPlayerWithOnlyKnownTracks() async throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let first = try track("First", number: 1, folder: folder)
@@ -36,6 +36,8 @@ final class TrackRemovalTests: XCTestCase {
         XCTAssertEqual(library.totalDuration(library.album(album.id)!), second.duration)
         XCTAssertEqual(try Data(contentsOf: first.fileURL), Data("original First".utf8))
         XCTAssertTrue(FileManager.default.fileExists(atPath: cover.path))
+        let saved = try await savedAfterRemoval(folder, trackCount: 2)
+        XCTAssertEqual(saved.tracks.count, 2)
         let reloaded = LibraryStore(artwork: library.artwork, libraryURL: folder.appendingPathComponent("Library.json"))
         reloaded.load()
         XCTAssertNil(reloaded.track(first.id))
@@ -46,7 +48,7 @@ final class TrackRemovalTests: XCTestCase {
     }
 
     @MainActor
-    func testLastTrackRemovesEmptyAlbumAndArtworkButPreservesOriginalAudio() throws {
+    func testLastTrackRemovesEmptyAlbumAndArtworkButPreservesOriginalAudio() async throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let first = try track("First", number: 1, folder: folder)
@@ -67,7 +69,7 @@ final class TrackRemovalTests: XCTestCase {
         for name in ["first.png", "second.png"] {
             XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path))
         }
-        let saved = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: folder.appendingPathComponent("Library.json")))
+        let saved = try await savedAfterRemoval(folder, trackCount: 0)
         XCTAssertTrue(saved.tracks.isEmpty)
         XCTAssertTrue(saved.albums.isEmpty)
     }
@@ -88,6 +90,17 @@ final class TrackRemovalTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: first.fileURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.fileURL.path))
         XCTAssertEqual(library.album(album.id)?.trackIDs, [second.id])
+    }
+
+    private func savedAfterRemoval(_ folder: URL, trackCount: Int) async throws -> Snapshot {
+        let url = folder.appendingPathComponent("Library.json")
+        for _ in 0..<100 {
+            let saved = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
+            if saved.tracks.count == trackCount { return saved }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("Timed out waiting for library save")
+        return try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
     }
 
     private func makeFolder() throws -> URL {

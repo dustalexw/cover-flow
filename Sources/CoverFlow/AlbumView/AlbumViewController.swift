@@ -75,6 +75,8 @@ final class AlbumViewController: NSObject, ObservableObject, NSWindowDelegate {
     func apply(_ p: AlbumViewPreset) {
         if window == nil || !isOpen { show() }
         guard let w = window else { return }
+        // In macOS full screen the size presets don't apply; leave full screen first.
+        if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil); return }
         let screen = w.screen ?? NSScreen.main ?? NSScreen.screens.first
         guard let vf = screen?.visibleFrame else { return }
         let size: NSSize
@@ -122,7 +124,7 @@ final class AlbumViewController: NSObject, ObservableObject, NSWindowDelegate {
 
     /// Used by the on-screen resize grip.
     func resize(from start: NSRect, by delta: CGSize) {
-        guard let w = window else { return }
+        guard let w = window, !w.styleMask.contains(.fullScreen) else { return }
         let vf = (w.screen ?? NSScreen.main)?.visibleFrame ?? start
         let minSize = w.minSize
         let width = (start.width + delta.width).clamped(minSize.width, vf.maxX - start.minX)
@@ -177,7 +179,8 @@ final class AlbumViewController: NSObject, ObservableObject, NSWindowDelegate {
         w.isReleasedWhenClosed = false
         w.isMovableByWindowBackground = false
         w.minSize = NSSize(width: 260, height: 340)
-        w.collectionBehavior = [.fullScreenNone, .managed]
+        // The green button takes Album View into macOS full screen (useful on very wide displays).
+        w.collectionBehavior = [.fullScreenPrimary, .managed]
         w.backgroundColor = NSColor(white: 0.06, alpha: 1)
         w.level = keepOnTop ? .floating : .normal
         w.appearance = appearance()

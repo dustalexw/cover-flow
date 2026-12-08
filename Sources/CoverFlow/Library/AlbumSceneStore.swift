@@ -197,6 +197,9 @@ actor AlbumSceneStore {
 /// Text, face, and salient subject regions are excluded from patch sampling so titles are not tiled behind tracks.
 enum AlbumSceneGenerator {
     static let canvasSize = CGSize(width: 2160, height: 1320)
+    /// Limits for scenes made for very wide windows: no more pixels than the standard canvas.
+    static let maxWidth: CGFloat = 3456
+    static let maxPixels: CGFloat = 2160 * 1320
 
     /// Where the preserved cover sits in a scene of `size` generated from an image
     /// of these dimensions, in pixels from the top-left.
@@ -214,7 +217,8 @@ enum AlbumSceneGenerator {
                          size: CGSize = canvasSize, coverFrame: CGRect? = nil, extensionTexture: Double = 1) -> CGImage? {
         guard size.width.isFinite, size.height.isFinite,
               size.width >= 128, size.height >= 128,
-              size.width <= 2160, size.height <= 1320 else { return nil }
+              size.width <= maxWidth, size.height <= 1320,
+              size.width <= 2160 || size.width * size.height <= maxPixels else { return nil }
         let width = Int(size.width), height = Int(size.height)
         let layout = coverFrame ?? coverRect(imageWidth: image.width, imageHeight: image.height, size: size)
         guard layout.minX.isFinite, layout.minY.isFinite, layout.width.isFinite, layout.height.isFinite,

@@ -4,17 +4,37 @@ struct QueueView: View {
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(PlayerEngine.autoMixDefaultsKey) private var autoMix = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Queue")
                     .font(Typography.albumTitle(18))
+                Button { autoMix.toggle() } label: { Image(systemName: "wand.and.stars") }
+                    .buttonStyle(IconButtonStyle(size: 24, active: autoMix))
+                    .help(autoMix ? "AutoMix is on: queued songs blend into each other" : "AutoMix is off: songs play one after another")
+                    .accessibilityLabel("AutoMix")
+                    .accessibilityValue(autoMix ? "On" : "Off")
                 Spacer()
+                if !player.queue.isEmpty {
+                    Button("Save as Playlist…") {
+                        if let name = PlaylistStore.promptForName(suggested: "Queue") {
+                            AppEnvironment.shared.playlists.create(name: name, trackIDs: player.queue)
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.scaled(size: 12))
+                }
+                if player.canUndoClearUpNext {
+                    Button("Undo Clear") { player.undoClearUpNext() }
+                        .buttonStyle(.borderless)
+                        .font(.scaled(size: 12))
+                }
                 if !player.upNext.isEmpty {
                     Button("Clear Up Next") { player.clearUpNext() }
                         .buttonStyle(.borderless)
-                        .font(.system(size: 12))
+                        .font(.scaled(size: 12))
                 }
             }
             .padding(.horizontal, 16)
@@ -36,7 +56,7 @@ struct QueueView: View {
                 Section {
                     if player.upNext.isEmpty {
                         Text("Nothing up next. Use Play Next or Add to Queue on any album or track.")
-                            .font(.system(size: 12))
+                            .font(.scaled(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(nil)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -67,8 +87,8 @@ struct QueueView: View {
             .scrollContentBackground(.hidden)
 
             Text("Drag to reorder, or right-click a track to move it. The queue and position are saved.")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .font(.scaled(size: 11))
+                .foregroundStyle(.secondary)
                 .padding(12)
         }
         .background(Palette.base(scheme).opacity(0.6))
@@ -97,7 +117,7 @@ struct QueueRow: View {
                             NowPlayingBars(playing: player.isPlaying, color: .white, height: 10)
                         } else if hover {
                             Color.black.opacity(0.45)
-                            Image(systemName: "play.fill").font(.system(size: 12)).foregroundStyle(.white)
+                            Image(systemName: "play.fill").font(.scaled(size: 12)).foregroundStyle(.white)
                         }
                     }
             }
@@ -106,12 +126,12 @@ struct QueueRow: View {
             .accessibilityLabel(isCurrent ? "Play or pause" : "Play \(track.title) now")
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
-                    .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
+                    .font(.scaled(size: 12.5, weight: isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? Palette.accent(scheme) : Color.primary)
                     .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     .help(track.title)
                 Text(track.artist)
-                    .font(.system(size: 11))
+                    .font(.scaled(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -119,7 +139,7 @@ struct QueueRow: View {
             if hover {
                 Button(action: onRemove) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.scaled(size: 10, weight: .bold))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                         .background(Circle().fill(Palette.raisedHover(scheme)))
@@ -131,7 +151,7 @@ struct QueueRow: View {
                     .frame(width: 42, alignment: .trailing)
             } else {
                 Text(formatTime(track.duration))
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(.scaled(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(width: 42, alignment: .trailing)
             }

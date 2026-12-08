@@ -152,6 +152,37 @@ final class KeepMediaOrganizedImportTests: XCTestCase {
     }
 
     @MainActor
+    func testImportFlagsAFullLegacyMP3TitleButSkipsPaddedAndModernTags() async throws {
+        let env = try setUp(keepOrganized: false, mode: .copy)
+        defer { try? FileManager.default.removeItem(at: env.root) }
+        let tone = try Data(contentsOf: fixture("tone.mp3"))
+        let headerSize = tone[6..<10].reduce(0) { ($0 << 7) + Int($1) } + 10
+        let audio = tone.dropFirst(headerSize)
+        let folder = env.source.deletingLastPathComponent()
+        let full = "A title that fills thirty byte"
+        XCTAssertEqual(full.utf8.count, 30)
+        let files = try [("Full", full, false), ("Padded", "Padded title", false), ("Modern", full, true)]
+            .map { name, title, modern in
+                var tagged = modern ? tone : Data(audio)
+                var footer = Data("TAG".utf8) + Data(title.utf8)
+                footer.append(Data(repeating: 0, count: 128 - footer.count))
+                tagged.append(footer)
+                let url = folder.appendingPathComponent(name + ".mp3")
+                try tagged.write(to: url)
+                if modern {
+                    XCTAssertTrue(try ArtworkTagWriter.writeTags(["TITLE": "A longer title stored in ID3v2"], at: url))
+                }
+                return url
+            }
+
+        let report = try await importAndWait(env.library, files)
+        XCTAssertEqual(report.added, 3)
+        let flagged = report.possibleTruncatedTitles.compactMap { env.library.track($0) }
+        XCTAssertEqual(flagged.map(\.title), [full])
+        XCTAssertEqual(flagged.map { $0.fileURL.lastPathComponent }, ["Full.mp3"])
+    }
+
+    @MainActor
     func testMoveModeOrganizesImportsAndUpdatesTheLibrary() async throws {
         let env = try setUp(keepOrganized: true, mode: .move)
         defer { try? FileManager.default.removeItem(at: env.root) }

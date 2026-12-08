@@ -7,6 +7,8 @@ final class CoverFlowController: ObservableObject {
     @Published var position: Double = 0
     var count = 0
     var reduceMotion = false
+    /// How far Page Up and Page Down travel; follows the number of covers shown on each side.
+    var pageStep = 5
     private var dragStart: Double?
     private var snapWork: DispatchWorkItem?
     private var wheelAccumulator: CGFloat = 0
@@ -113,7 +115,25 @@ final class CoverFlowController: ObservableObject {
 
 }
 
-private enum CoverFlowLayout {
+enum CoverFlowLayout {
+    /// Covers shown on each side at ordinary window shapes. Wider windows ask for more.
+    static let visibleCoverRadius = 8
+    /// Upper bound, so a very wide and short window can't lay out hundreds of covers.
+    static let maxCoverRadius = 24
+
+    /// How many covers to show on each side so the row reaches both window edges,
+    /// from 16:10 up to 32:9 and beyond. Follows CoverFlowGeometry: side covers sit
+    /// `spacing` apart, the first one `gap` (0.68 of a cover) from the centre.
+    static func coverRadius(width: CGFloat, coverSize: CGFloat, reduceMotion: Bool) -> Int {
+        guard width.isFinite, coverSize.isFinite, width > 0, coverSize > 1 else { return visibleCoverRadius }
+        let spacing: CGFloat = reduceMotion ? 0.3 : 0.18
+        // Half the on-screen width of a side cover: turned 62 degrees, or flat at 78% with Reduce Motion.
+        let sideHalfWidth: CGFloat = reduceMotion ? 0.39 : 0.25
+        let halfWindow = min(width / (2 * coverSize), 200)
+        // The last fully opaque cover must reach the edge; one more fades out beyond it.
+        let needed = Int(((halfWindow - (0.68 - spacing) - sideHalfWidth) / spacing).rounded(.up)) + 1
+        return needed.clamped(visibleCoverRadius, maxCoverRadius)
+    }
     static let reflectionFraction: CGFloat = 0.14
     static let reflectionSpacing: CGFloat = 3
     static let verticalPadding: CGFloat = 8
@@ -128,32 +148,49 @@ struct CoverFlowView: View {
     @StateObject private var flow = CoverFlowController()
     @FocusState private var focused: Bool
     @State private var selectionDragStart: Int?
+    @State private var browseDirection = 0
     /// The album turned over to show its back cover (only ever the centred one).
     @State private var flippedAlbumID: UUID?
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var scheme
+
+    private struct ThumbnailPrefetch: Hashable {
+        let files: [String]
+        let bucket: Int
+    }
 
     private var current: Album? { albums[safe: flow.index] }
 
     var body: some View {
         GeometryReader { geo in
             let compactCaption = geo.size.width >= 900
-            let captionHeight: CGFloat = compactCaption ? 100 : 148
+            let captionHeight: CGFloat = (compactCaption ? 100 : 148) * TextScale.current
             let scrubberHeight: CGFloat = albums.count > 6 ? 20 : 0
             let size = coverSize(for: geo.size, captionHeight: captionHeight, scrubberHeight: scrubberHeight)
             let unit = size * 0.3
+            let radius = CoverFlowLayout.coverRadius(width: geo.size.width, coverSize: size, reduceMotion: reduceMotion)
+            let _ = (flow.pageStep = max(5, radius))
             VStack(spacing: 0) {
-                artworkStage(size: size, unit: unit)
+                let prefetch = thumbnailPrefetch(size: size, radius: radius)
+                artworkStage(size: size, unit: unit, radius: radius)
+                    .task(id: prefetch, priority: .utility) {
+                        for file in prefetch.files {
+                            guard !Task.isCancelled else { break }
+                            await library.artwork.prefetchThumbnail(file: file, bucket: prefetch.bucket)
+                        }
+                    }
 
                 AlbumCaption(album: current, compact: compactCaption, onPlay: playCurrent, onTracks: openCurrent,
-                             isFlipped: current != nil && current?.id == flippedAlbumID, onFlip: toggleFlip, turnStyle: turnStyle)
+                             isFlipped: current != nil && current?.id == flippedAlbumID, onFlip: toggleFlip, turnStyle: turnStyle,
+                             maxContentWidth: max(1100, size * 1.6))
                     .frame(height: captionHeight)
                     .padding(.top, CoverFlowLayout.captionSpacing)
 
                 if albums.count > 6 {
                     CollectionScrubber(flow: flow, count: albums.count)
-                        .frame(maxWidth: min(560, geo.size.width - 80))
+                        .frame(maxWidth: min(max(560, size * 0.9), max(0, geo.size.width - 80)))
                         .frame(height: scrubberHeight)
                 }
             }
@@ -167,8 +204,8 @@ struct CoverFlowView: View {
         .onKeyPress(.rightArrow, phases: [.down, .repeat]) { event in navigate(1, extend: event.modifiers.contains(.shift)); return .handled }
         .onKeyPress(.home) { flow.go(to: 0); return .handled }
         .onKeyPress(.end) { flow.go(to: albums.count - 1); return .handled }
-        .onKeyPress(.pageUp) { flow.step(-5); return .handled }
-        .onKeyPress(.pageDown) { flow.step(5); return .handled }
+        .onKeyPress(.pageUp) { flow.step(-flow.pageStep); return .handled }
+        .onKeyPress(.pageDown) { flow.step(flow.pageStep); return .handled }
         .onKeyPress(.escape) { state.selection.clear(); return .handled }
         .onKeyPress(phases: .down) { event in
             guard event.modifiers.contains(.command), event.characters.lowercased() == "a" else { return .ignored }
@@ -187,13 +224,14 @@ struct CoverFlowView: View {
             flow.go(to: start, animated: false)
             focused = true
         }
-        .onChange(of: albums.map(\.id)) {
+        .onChange(of: library.visibleRevision) {
             flow.count = albums.count
             let i = state.browsedAlbumID.flatMap { id in albums.firstIndex { $0.id == id } } ?? 0
             flow.go(to: i, animated: false)
         }
-        .onChange(of: flow.index) {
-            if let id = albums[safe: flow.index]?.id, id != state.browsedAlbumID { state.browsedAlbumID = id }
+        .onChange(of: flow.index) { oldIndex, newIndex in
+            browseDirection = newIndex > oldIndex ? 1 : -1
+            if let id = albums[safe: newIndex]?.id, id != state.browsedAlbumID { state.browsedAlbumID = id }
             if flippedAlbumID != nil && flippedAlbumID != albums[safe: flow.index]?.id { setFlipped(nil) }
         }
         .onChange(of: state.revealRequest) {
@@ -203,15 +241,23 @@ struct CoverFlowView: View {
         .onChange(of: reduceMotion) { flow.reduceMotion = reduceMotion }
     }
 
+    private func thumbnailPrefetch(size: CGFloat, radius: Int) -> ThumbnailPrefetch {
+        let files = browseDirection == 0 ? [] : (1...2).compactMap { step in
+            albums[safe: flow.index + browseDirection * (radius + step)]?.artworkFile
+        }
+        return ThumbnailPrefetch(files: files, bucket: ArtworkStore.bucket(for: size * displayScale))
+    }
+
     private var browseDescription: String {
         guard let current else { return "Empty" }
         return "\(current.title) by \(current.artist), album \(flow.index + 1) of \(albums.count)"
     }
 
-    private func artworkStage(size: CGFloat, unit: CGFloat) -> some View {
+    private func artworkStage(size: CGFloat, unit: CGFloat, radius: Int) -> some View {
         CoverFlowStage(position: flow.position, albums: albums, coverSize: size,
                        playingAlbumID: player.currentAlbumID, isPlaying: player.isPlaying,
-                       reduceMotion: reduceMotion, flippedAlbumID: flippedAlbumID, turnStyle: turnStyle) { index in
+                       reduceMotion: reduceMotion, flippedAlbumID: flippedAlbumID, turnStyle: turnStyle,
+                       radius: radius) { index in
             handleTap(index)
         }
         .frame(maxWidth: .infinity)
@@ -222,7 +268,7 @@ struct CoverFlowView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Cover Flow")
         .accessibilityValue(browseDescription)
-        .accessibilityHint("Use left and right arrows to browse. Click or Return shows tracks. F turns the cover over. Space pauses or resumes playback.")
+        .accessibilityHint("Use left and right arrows to browse. Click a side cover to bring it to the centre. Click the centre cover or press Return to show its tracks. F turns the cover over. Space pauses or resumes playback.")
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: flow.step(1)
@@ -273,6 +319,8 @@ struct CoverFlowView: View {
     private func handleTap(_ index: Int) {
         guard let album = albums[safe: index] else { return }
         focused = true
+        // A side cover comes to the centre; only the centre cover opens its tracks.
+        let wasCentred = index == flow.index
         let flags = NSApp.currentEvent?.modifierFlags ?? []
         // Option-click turns the centred cover over instead of opening its tracks.
         if flags.contains(.option), index == flow.index, !flags.contains(.shift), !flags.contains(.command) {
@@ -284,7 +332,7 @@ struct CoverFlowView: View {
         }
         state.selection.select(album.id, ordered: albums.map(\.id), extend: flags.contains(.shift), toggle: flags.contains(.command))
         flow.go(to: index)
-        if !flags.contains(.shift) && !flags.contains(.command) {
+        if wasCentred && !flags.contains(.shift) && !flags.contains(.command) {
             state.detailAlbum = IDRef(id: album.id)
         }
     }
@@ -325,6 +373,8 @@ struct CoverFlowStage: View, Animatable {
     let reduceMotion: Bool
     var flippedAlbumID: UUID? = nil
     var turnStyle: CoverTurnStyle = .flipWithDiscs
+    /// Covers laid out on each side of the centre one; grows with the window's width.
+    var radius: Int = 8
     let onTap: (Int) -> Void
 
     var animatableData: Double {
@@ -335,8 +385,8 @@ struct CoverFlowStage: View, Animatable {
     var body: some View {
         let count = albums.count
         let center = Int(position.rounded()).clamped(0, max(count - 1, 0))
-        let lo = max(0, center - 8)
-        let hi = min(count - 1, center + 8)
+        let lo = max(0, center - radius)
+        let hi = min(count - 1, center + radius)
         ZStack {
             if count > 0 && lo <= hi {
                 ForEach(lo...hi, id: \.self) { i in
@@ -344,8 +394,9 @@ struct CoverFlowStage: View, Animatable {
                     CoverItem(album: albums[i], size: coverSize,
                               isPlayingAlbum: albums[i].id == playingAlbumID, isPlaying: isPlaying,
                               emphasis: max(0, 1 - abs(d)), shade: min(abs(d), 1),
-                              flipped: albums[i].id == flippedAlbumID, reduceMotion: reduceMotion, turnStyle: turnStyle)
-                        .modifier(CoverTransform(d: d, size: coverSize, reduceMotion: reduceMotion))
+                              flipped: albums[i].id == flippedAlbumID, reduceMotion: reduceMotion, turnStyle: turnStyle,
+                              detail: (8 - abs(d)).clamped(0, 1))
+                        .modifier(CoverTransform(d: d, size: coverSize, reduceMotion: reduceMotion, radius: radius))
                         .zIndex(-abs(d))
                         .onTapGesture { onTap(i) }
                 }
@@ -362,7 +413,8 @@ struct CoverFlowGeometry {
     let angle: Double
     let scale: Double
     let opacity: Double
-    init(distance: Double, size: CGFloat, reduceMotion: Bool) {
+    /// `radius` is how many covers are laid out on each side; the outermost one fades out.
+    init(distance: Double, size: CGFloat, reduceMotion: Bool, radius: Int = 8) {
         let a = abs(distance), sign: Double = distance < 0 ? -1 : 1
         let t = min(a, 1), eased = t * t * (3 - 2 * t)
         let gap = Double(size) * 0.68
@@ -370,7 +422,7 @@ struct CoverFlowGeometry {
         offset = sign * (a * spacing + (gap - spacing) * eased)
         angle = -sign * (reduceMotion ? 0 : 62) * eased
         scale = 1 - (reduceMotion ? 0.22 : 0.1) * eased
-        opacity = (8 - a).clamped(0, 1)
+        opacity = (Double(radius) - a).clamped(0, 1)
     }
 }
 
@@ -378,9 +430,10 @@ struct CoverTransform: ViewModifier {
     let d: Double
     let size: CGFloat
     let reduceMotion: Bool
+    var radius: Int = 8
 
     func body(content: Content) -> some View {
-        let geometry = CoverFlowGeometry(distance: d, size: size, reduceMotion: reduceMotion)
+        let geometry = CoverFlowGeometry(distance: d, size: size, reduceMotion: reduceMotion, radius: radius)
         content
             .rotation3DEffect(.degrees(geometry.angle), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.42)
             .scaleEffect(geometry.scale)
@@ -401,6 +454,9 @@ struct CoverItem: View {
     var reduceMotion = false
     /// How turning the cover over looks (Settings › Back Covers & Disc Art).
     var turnStyle: CoverTurnStyle = .flipWithDiscs
+    /// 1 near the centre, 0 for the extra covers a wide window adds beyond the eighth:
+    /// those skip the soft shadow and the reflection, which cost the most to draw.
+    var detail: Double = 1
     @Environment(\.colorScheme) private var scheme
 
     @ViewBuilder private var sleeve: some View {
@@ -427,18 +483,23 @@ struct CoverItem: View {
                 sleeve
                     .overlay(Color.black.opacity((scheme == .dark ? 0.4 : 0.22) * shade).allowsHitTesting(false))
                     .background(Color.black.opacity(0.001))
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.55 : 0.25), radius: 18 * emphasis + 6, y: 10 * emphasis + 4)
+                    .shadow(color: .black.opacity((scheme == .dark ? 0.55 : 0.25) * detail),
+                            radius: detail > 0 ? 18 * emphasis + 6 : 0, y: detail > 0 ? 10 * emphasis + 4 : 0)
             }
             .frame(width: size, height: size)
             // Subtle reflection on the "shelf" (of whichever side is showing).
-            sleeve
-                .scaleEffect(x: 1, y: -1)
-                .frame(width: size, height: size * CoverFlowLayout.reflectionFraction, alignment: .top)
-                .clipped()
-                .opacity(1 - shade * 0.5)
-                .mask(LinearGradient(colors: [.black.opacity(scheme == .dark ? 0.22 : 0.16), .clear], startPoint: .top, endPoint: .bottom))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            if detail > 0 {
+                sleeve
+                    .scaleEffect(x: 1, y: -1)
+                    .frame(width: size, height: size * CoverFlowLayout.reflectionFraction, alignment: .top)
+                    .clipped()
+                    .opacity((1 - shade * 0.5) * detail)
+                    .mask(LinearGradient(colors: [.black.opacity(scheme == .dark ? 0.22 : 0.16), .clear], startPoint: .top, endPoint: .bottom))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else {
+                Color.clear.frame(width: size, height: size * CoverFlowLayout.reflectionFraction)
+            }
         }
         .frame(width: size)
     }
@@ -452,6 +513,8 @@ struct AlbumCaption: View {
     var isFlipped = false
     var onFlip: (() -> Void)? = nil
     var turnStyle: CoverTurnStyle = .flipWithDiscs
+    /// Keeps the title and the buttons near the centre cover on very wide windows.
+    var maxContentWidth: CGFloat = .infinity
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var state: AppState
@@ -497,12 +560,12 @@ struct AlbumCaption: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Text(album.artist)
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.scaled(size: 15, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Text(meta(album))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
+                            .font(.scaled(size: 12))
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: compact ? .leading : .center)
@@ -539,7 +602,7 @@ struct AlbumCaption: View {
                             HStack(spacing: 6) {
                                 NowPlayingBars(playing: player.isPlaying, color: Palette.accent(scheme), height: 11)
                                 Text(player.isPlaying ? "Now Playing" : "Paused")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.scaled(size: 12, weight: .semibold))
                                     .foregroundStyle(Palette.accent(scheme))
                             }
                             .padding(.leading, 4)
@@ -552,7 +615,7 @@ struct AlbumCaption: View {
                                     NowPlayingBars(playing: player.isPlaying, color: .secondary, height: 10)
                                     Text("Playing: \(playing.title)").lineLimit(1)
                                 }
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.scaled(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
@@ -564,8 +627,9 @@ struct AlbumCaption: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: compact ? maxContentWidth : .infinity)
         .padding(.horizontal, compact ? 32 : 24)
+        .frame(maxWidth: .infinity)
         .animation(nil, value: album?.id)
     }
 
@@ -576,6 +640,7 @@ struct AlbumCaption: View {
         parts.append(n == 1 ? "1 track" : "\(n) tracks")
         parts.append(formatLongDuration(library.totalDuration(album)))
         if let g = album.genre, g != "Demo" { parts.append(g) }
+        if album.favorite == true { parts.append("Favorite") }
         return parts.joined(separator: " · ")
     }
 }
@@ -590,7 +655,7 @@ struct CollectionScrubber: View {
                               set: { flow.go(to: Int($0.rounded()), animated: false) }),
                in: 0...Double(max(count - 1, 1)))
             .controlSize(.mini)
-            .opacity(0.55)
+            .opacity(0.8)
             .accessibilityLabel("Position in collection")
             .accessibilityValue("Album \(flow.index + 1) of \(count)")
     }

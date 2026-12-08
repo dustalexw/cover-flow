@@ -100,6 +100,14 @@ final class ImmersiveSceneTests: XCTestCase {
             XCTAssertTrue(CGRect(origin:.zero,size:layout.size).contains(layout.cover))
         }
         XCTAssertNil(ImmersiveSceneLayout.make(viewport: CGSize(width:CGFloat.infinity,height:400),cover:.zero))
+        // A 32:9 window gets a wider scene within the same pixel budget, not a 2160-wide strip.
+        let ultrawide = CGSize(width: 4915, height: 1380)
+        let wide = try XCTUnwrap(ImmersiveSceneLayout.make(viewport: ultrawide,
+            cover: CGRect(x: 1800, y: 60, width: 1200, height: 1200)))
+        XCTAssertGreaterThan(wide.size.width, 2160)
+        XCTAssertLessThanOrEqual(wide.size.width, AlbumSceneGenerator.maxWidth)
+        XCTAssertLessThanOrEqual(wide.size.width * wide.size.height, AlbumSceneGenerator.maxPixels)
+        XCTAssertEqual(wide.size.width / wide.size.height, ultrawide.width / ultrawide.height, accuracy: 0.01)
     }
     func testCenteredExtensionFillsCanvasWithoutMovingPreservedCover() throws {
         // An explicit sRGB fixture avoids NSImage's display-dependent drawing

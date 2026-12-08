@@ -143,7 +143,7 @@ struct AlbumDetailButtonStyle: ButtonStyle {
                                                amount: configuration.isPressed ? 0.08 : 0.12)
         let colors = AlbumDetailPalette(background: surface)
         return configuration.label
-            .font(.custom("Helvetica Neue", size: 12).weight(.medium))
+            .font(.custom("Helvetica Neue", size: 12 * TextScale.current).weight(.medium))
             .foregroundStyle(colors.foreground.color)
             .padding(.horizontal, 12).padding(.vertical, 5)
             .background {

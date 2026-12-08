@@ -271,7 +271,9 @@ final class LastFmScrobbler: ObservableObject {
                 } else {
                     self.retryAfter = Date().addingTimeInterval(self.retryDelay)
                     self.retryDelay = min(self.retryDelay * 2, 900)
-                    self.status = "Last.fm is unavailable. \(self.pendingCount) listen(s) saved for retry."
+                    // Say what actually went wrong: "unavailable" alone hid a reply the app misread.
+                    let reason = (error as? LastFmAPIError)?.message ?? error.localizedDescription
+                    self.status = "Couldn’t send to Last.fm: \(reason) \(self.pendingCount) listen(s) saved for retry."
                 }
             }
         }

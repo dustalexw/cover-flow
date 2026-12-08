@@ -130,6 +130,8 @@ struct NowPlayingBar: View {
         GeometryReader { geo in
             let wide = geo.size.width > 1040
             let medium = geo.size.width > 860
+            // Ultrawide windows: roomier columns, held together in the middle of the bar.
+            let extraWide = geo.size.width > 1500
             HStack(spacing: 16) {
                 // Now playing
                 HStack(spacing: 12) {
@@ -144,13 +146,24 @@ struct NowPlayingBar: View {
                     .accessibilityLabel("Open Album View")
                     VStack(alignment: .leading, spacing: 2) {
                         if let track = player.currentTrack {
-                            ScrollingTrackTitle(track.title)
-                                .font(.system(size: 13, weight: .semibold))
+                            HStack(spacing: 5) {
+                                ScrollingTrackTitle(track.title)
+                                    .font(.scaled(size: 13, weight: .semibold))
+                                if player.isMixing {
+                                    Image(systemName: "wand.and.stars")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(Palette.accent(scheme))
+                                        .help("AutoMix is blending into the next song")
+                                        .accessibilityLabel("AutoMix is mixing")
+                                        .transition(.opacity)
+                                }
+                            }
+                            .animation(.easeInOut(duration: 0.3), value: player.isMixing)
                             Button {
                                 state.reveal(player.currentAlbumID)
                             } label: {
                                 Text("\(track.artist) — \(player.currentAlbum?.title ?? track.albumTitle)")
-                                    .font(.system(size: 12))
+                                    .font(.scaled(size: 12))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
@@ -158,24 +171,24 @@ struct NowPlayingBar: View {
                             .help("Show this album (⌘L)")
                         } else {
                             Text("Nothing playing")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.scaled(size: 13, weight: .medium))
                                 .foregroundStyle(.secondary)
                             Text("Choose an album and press Play")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
+                                .font(.scaled(size: 11))
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
-                .frame(width: wide ? 280 : (medium ? 210 : 150), alignment: .leading)
+                .frame(width: extraWide ? 360 : (wide ? 280 : (medium ? 210 : 150)), alignment: .leading)
 
                 Spacer(minLength: 0)
 
                 VStack(spacing: 4) {
                     TransportControls(size: 30, showModes: medium)
                     SeekBar()
-                        .frame(maxWidth: 520)
+                        .frame(maxWidth: extraWide ? 720 : 520)
                 }
-                .frame(maxWidth: 560)
+                .frame(maxWidth: extraWide ? 760 : 560)
 
                 Spacer(minLength: 0)
 
@@ -200,9 +213,10 @@ struct NowPlayingBar: View {
                 .frame(width: wide ? 468 : (medium ? 378 : 288), alignment: .trailing)
             }
             .padding(.horizontal, 18)
+            .frame(maxWidth: 1760)
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(height: 80)
+        .frame(height: 80 * max(1, TextScale.current))
         .background(Palette.bar(scheme))
         .overlay(alignment: .top) { Rectangle().fill(Palette.hairline(scheme)).frame(height: 1) }
     }

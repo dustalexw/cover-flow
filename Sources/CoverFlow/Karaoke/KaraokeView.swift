@@ -10,7 +10,7 @@ struct KaraokeView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Label("Karaoke", systemImage: "mic.fill").font(.system(size: 24, weight: .semibold))
+                    Label("Karaoke", systemImage: "mic.fill").font(.scaled(size: 24, weight: .semibold))
                     Spacer()
                     Button("Add model…") {
                         let previous = karaoke.model
@@ -29,20 +29,20 @@ struct KaraokeView: View {
                     .accessibilityLabel("Karaoke model")
                 }
                 Text(karaoke.model?.kind.title ?? "Add a UVR MDX ONNX or Mel-Band RoFormer model to prepare karaoke.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                    .font(.scaled(size: 12)).foregroundStyle(.secondary).lineLimit(2)
                     .help(karaoke.model?.checkpoint.path ?? "")
                 if karaoke.model?.checkpoint.lastPathComponent == "htdemucs_6s.demucs" {
                     Text("Guitar and piano separation is experimental; some instruments may bleed into other stems.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .font(.scaled(size: 11)).foregroundStyle(.secondary)
                 }
                 if karaoke.isProcessing {
-                    Text("Finish or cancel preparation to switch models.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("Finish or cancel preparation to switch models.").font(.scaled(size: 11)).foregroundStyle(.secondary)
                 }
                 if karaoke.isProcessing {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
-                            ScrollingTrackTitle("Preparing \(karaoke.processingTitle ?? "track")").font(.system(size: 13, weight: .medium))
-                            Text(karaoke.stage).font(.system(size: 12)).foregroundStyle(.secondary)
+                            ScrollingTrackTitle("Preparing \(karaoke.processingTitle ?? "track")").font(.scaled(size: 13, weight: .medium))
+                            Text(karaoke.stage).font(.scaled(size: 12)).foregroundStyle(.secondary)
                             ProgressView(value: karaoke.progress)
                         }
                         Button("Cancel") { karaoke.cancel() }
@@ -51,10 +51,10 @@ struct KaraokeView: View {
                     HStack {
                         if karaoke.audio != nil {
                             Label("Karaoke audio ready", systemImage: "checkmark.circle.fill")
-                                .font(.system(size: 13)).foregroundStyle(Palette.accent(scheme))
+                                .font(.scaled(size: 13)).foregroundStyle(Palette.accent(scheme))
                         } else {
                             Text("Prepare this track once, then switch to its instrumental.")
-                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                .font(.scaled(size: 12)).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if karaoke.audio != nil {
@@ -62,14 +62,14 @@ struct KaraokeView: View {
                         }
                     }
                 } else {
-                    Text("Play or select a track in Cover Flow to prepare karaoke.").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text("Play or select a track in Cover Flow to prepare karaoke.").font(.scaled(size: 13)).foregroundStyle(.secondary)
                 }
                 if karaoke.audio != nil {
                     Text("Karaoke plays the instrumental. Vocals plays the separated voice. Switching keeps your playback position.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .font(.scaled(size: 11)).foregroundStyle(.secondary)
                 }
                 if let error = karaoke.errorMessage {
-                    Text(error).font(.system(size: 12)).foregroundStyle(.red).textSelection(.enabled)
+                    Text(error).font(.scaled(size: 12)).foregroundStyle(.red).textSelection(.enabled)
                 }
             }.padding(20)
             Divider()
@@ -108,11 +108,11 @@ struct KaraokeView: View {
             .disabled(!player.hasTrack || karaoke.model == nil || karaoke.isProcessing || karaoke.audio != nil)
             .help("Prepare karaoke (P)").accessibilityLabel("Prepare karaoke")
         }
-        .buttonStyle(.bordered).controlSize(.small).font(.system(size: 11, weight: .medium))
+        .buttonStyle(.bordered).controlSize(.small).font(.scaled(size: 11, weight: .medium))
     }
 
     private func shortcutBadge(_ key: String) -> some View {
-        Text(key).font(.system(size: 9, weight: .medium, design: .monospaced))
+        Text(key).font(.scaled(size: 11, weight: .medium, design: .monospaced))
             .foregroundStyle(.secondary).padding(.horizontal, 3).padding(.vertical, 1)
             .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 3))
             .accessibilityHidden(true)

@@ -508,6 +508,38 @@ sample rates or channel counts are converted to a shared output format, and deco
 bounded buffer rather than loading entire songs into memory. Silence already present in a
 recording is preserved.
 
+### AutoMix
+
+With **Settings › Playback › AutoMix** on (the default), queued songs blend into each other
+like a DJ set instead of simply following one another. Cover Flow listens to the last half
+minute of the outgoing song and the first half minute of the incoming one and picks the join
+that suits them:
+
+- **Beat-matched blend.** When both songs keep a steady beat and their tempos are within 8%
+  (half- and double-time count as the same pulse), the incoming song is time-stretched onto
+  the outgoing song's beat grid without changing its pitch, brought in on a bar over 8, 16
+  or 32 beats, the basslines are swapped at the midpoint, and the tempo then glides back to
+  the recording's own over a few seconds. The beat is judged where the band is playing, so
+  a ring-out after the last bar or an intro before the drums doesn't rule a song out.
+- **Segue.** Otherwise the incoming song arrives over the way the outgoing one actually
+  ends: sharing a fade-out once it is well under way, coming in under a last ringing chord,
+  or butting up against a cold stop with a fifth of a second of overlap. Nothing is laid
+  over a song's last loud bars, a quiet coda plays out, and silence at either end is skipped.
+  A song that opens on a hit keeps its attack; one that eases in is eased in.
+
+Whole songs are kept: unlike Apple Music's AutoMix, intros and outros are never trimmed
+away. A small wand beside the title in the player bar shows while two songs are blending.
+
+Albums played in order keep their gapless joins: AutoMix never blends a track into the one
+that follows it on the same album. Songs under a minute, Repeat One, and karaoke stem mixes
+are left alone too, as is a song you start or seek within its final 30 seconds. The blend is
+rendered into the same continuous stream as gapless playback, so pause, seek, the clock,
+lyrics timing, scrobbling and the visualizer behave as usual; the "now playing" song changes
+partway through the blend.
+
+`automix-tune.command` analyzes a sample of your own collection and writes what AutoMix
+measured and decided, plus an audition clip of every transition, to `automix-tuning/`.
+
 Beyond what macOS plays itself (MP3, AAC/ALAC, FLAC, WAV, AIFF, CAF, AC-3), Cover Flow
 imports and plays **Opus**, **Ogg Vorbis**, **Speex**, **Monkey's Audio** (`.ape`),
 **WavPack**, **Windows Media Audio**, **DSD** (`.dsf`, `.dff`), **Musepack**, **TTA**,
@@ -519,6 +551,70 @@ are downmixed to stereo. MIDI and tracker modules are listed as unsupported in t
 import report. On iPad, Opus is supported; the other formats here are Mac only.
 
 Run the playback checks with `swift test`.
+
+## Volume analysis and leveling with mp3gain and aacgain (macOS)
+
+Cover Flow can measure and even out the loudness of your MP3 and AAC (`.m4a`) files with the
+[mp3gain](https://mp3gain.sourceforge.net) and [aacgain](https://github.com/dgilman/aacgain)
+tools. They change the volume stored in the audio frames themselves, in 1.5 dB steps, without
+decoding and re-encoding, so nothing is lost and the files play at the new level in every
+player. aacgain alone covers both formats, and Homebrew no longer carries it: double-click
+`build-aacgain.command` to build version 2.0.0 from source into
+`~/Library/Application Support/CoverFlow/Tools` (it needs Homebrew's autoconf, automake and libtool,
+and installs any that are missing), or use MacPorts (`sudo port install aacgain`). mp3gain is
+optional (`brew install mp3gain`). Cover Flow looks in its Tools folder, then Homebrew's and MacPorts'.
+
+Right-click an album, or a song in an album's track list, and choose **Volume › Analyze &
+Adjust**. The panel measures the album (analysis only reads the files) and lists, for each song:
+
+- **Volume**: how loud it plays, on the tools' scale where the standard target is 89 dB.
+- **Track Gain**: the change that would bring that song to the target.
+- **Album Gain**: the single change that would bring the album as a whole to the target.
+- **Peak**: its loudest sample as a share of full volume, marked when the file clips. A gain
+  that would clip shows the smaller change the tools will make instead.
+
+Select songs in the list to work on just those, or leave the selection empty for all of them:
+
+- **Level … (Track Gain)** brings each song to the same loudness.
+- **Level the Album (Album Gain)** applies one change to the whole album, so quiet and loud
+  songs keep their relationship.
+- **Change Volume** turns the songs up or down by an amount you pick, without measuring.
+- **Undo Changes** puts the files back, using the undo information the tools store in each
+  file's tags.
+
+The list follows every change, so it shows where each song stands without measuring again.
+The **Volume** menu also levels or undoes whole albums (or a selection of albums) directly, a
+song's menu has **Level This Song**, and **Settings › Volume Analysis & Leveling** sets the
+target (89 dB by default) and can analyze, level or undo the entire collection. Cover Flow
+always asks before changing files, keeps their dates, and reports songs it left alone: other
+formats, Apple Lossless, files that have moved, and anything the tools reject. Leveling always
+measures a file afresh rather than trusting figures an earlier run left in its tags.
+
+### ReplayGain for FLAC and other formats
+
+mp3gain and aacgain can only change MP3 and AAC. For FLAC, Ogg Vorbis, Opus, WavPack, Monkey's
+Audio, Musepack, WAV, AIFF and WMA, Cover Flow uses [rsgain](https://github.com/complexlogic/rsgain)
+(`brew install rsgain`) and ReplayGain tags instead. The same Volume panel and menus work on them:
+
+- **Analyze** measures them without touching the files.
+- **Level** (either kind) writes ReplayGain track and album tags. The audio is not changed.
+- **Undo Changes** removes the tags. **Change Volume** doesn't apply to these formats.
+
+As it plays, Cover Flow turns each song with ReplayGain tags up or down to the target volume,
+whatever program wrote them, and never past the point where the song would clip. **Settings ›
+Volume Analysis & Leveling › ReplayGain when playing** chooses **Each Song** (every song equally
+loud, the default), **Each Album** (albums equally loud, their songs keeping their relation), or
+**Off**. The panel's **ReplayGain Tags** column shows what each file carries. An MP3's ReplayGain
+tags are read from ID3v2 only; the figures mp3gain keeps in an APE tag are left alone.
+
+## Shuffle Library
+
+The shuffle button in the main window's toolbar (**Controls › Shuffle Library**, ⇧⌘S; the
+shuffle button above the collection on iPhone and iPad) plays every song in your collection
+in random order. It is a mode as well as a button: when the shuffled queue runs out, a fresh
+shuffle starts, so the music keeps going. The button is tinted while the mode is on, and
+pressing it again deals a new order. Playing an album or playlist, turning shuffle off, or
+clearing the queue ends it. Demo albums are left out once you have music of your own.
 
 ## Last.fm and album selection
 
@@ -591,6 +687,7 @@ Last.fm is optional: connecting sends track metadata and listening timestamps to
 | ⌥⌘→ / ⌥⌘← | Skip ±10 s |
 | ⌘↑ / ⌘↓ / ⌥⌘↓ | Volume up / down / mute |
 | ⌃⌘S / ⌃⌘R | Shuffle / repeat |
+| ⇧⌘S | Shuffle Library |
 | ⌘1 / ⌘2 | Cover Flow / Grid |
 | ⌘3 / ⌘4 / ⌘F | Music visualizer / lyrics / search music |
 | ⌘U / ⌘L | Queue / show playing album |

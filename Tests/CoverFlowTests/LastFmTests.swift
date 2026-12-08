@@ -19,6 +19,16 @@ private final class LastFmStub: URLProtocol {
 }
 
 final class LastFmTests: XCTestCase {
+    func testScrobbleCountsDecodeAsNumbersOrStrings() throws {
+        for (json, accepted, ignored) in [("{\"scrobbles\":{\"scrobble\":[],\"@attr\":{\"ignored\":1,\"accepted\":49}}}", "49", "1"),
+                                          ("{\"scrobbles\":{\"@attr\":{\"accepted\":\"2\",\"ignored\":\"0\"}}}", "2", "0"),
+                                          ("{\"scrobbles\":{\"accepted\":3,\"ignored\":0}}", "3", "0")] {
+            let reply = try JSONDecoder().decode(LastFmReply.self, from: Data(json.utf8))
+            XCTAssertEqual(reply.scrobbles?.accepted, accepted)
+            XCTAssertEqual(reply.scrobbles?.ignored, ignored)
+        }
+    }
+
     private let credentials = LastFmCredentials(apiKey: String(repeating: "a", count: 32), secret: String(repeating: "b", count: 32), sessionKey: "session", username: "alice")
 
     private func api() -> LastFmAPI {
@@ -171,7 +181,7 @@ final class LastFmTests: XCTestCase {
             var sent: [String: String] = [:]
             LastFmStub.handler = { request in
                 sent = self.fields(request)
-                return (200, "{\"scrobbles\":{\"@attr\":{\"accepted\":\"1\",\"ignored\":\"0\"}}}")
+                return (200, "{\"scrobbles\":{\"scrobble\":{\"timestamp\":\"1\"},\"@attr\":{\"ignored\":0,\"accepted\":1}}}")
             }
             scrobbler = LastFmScrobbler(api: self.api(), defaults: defaults, storageURL: url,
                                       initialCredentials: self.credentials, saveCredentials: { _ in })

@@ -10,7 +10,7 @@ struct AlbumSelectionBar: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Text("\(selected.count) selected").font(.system(size: 12, weight: .semibold))
+            Text("\(selected.count) selected").font(.scaled(size: 12, weight: .semibold))
             Button("Play") { player.setQueue(tracks, startIndex: 0, autoplay: true) }
             Button("Play Next") { player.playNext(tracks) }
             Button("Add to Queue") { player.addToQueue(tracks) }

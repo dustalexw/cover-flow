@@ -26,6 +26,11 @@ void cf_artwork_free_pictures(cf_picture *pictures, size_t count);
 // includes reopening and verifying the values.
 bool cf_tags_write(const char *path, const char *const *keys, const char *const *values, size_t count,
                    bool *changed, char *error, size_t errorSize);
+// Reads text tags. For each of the `count` keys (TagLib property names such as
+// REPLAYGAIN_TRACK_GAIN), copies the first value as UTF-8 into values + i * valueSize,
+// or leaves it empty when the file has no such tag. An MP3's tags are read from ID3v2
+// only. False when the file can't be read.
+bool cf_tags_read(const char *path, const char *const *keys, size_t count, char *values, size_t valueSize);
 #ifdef __cplusplus
 }
 #endif

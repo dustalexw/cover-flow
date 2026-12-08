@@ -25,20 +25,22 @@ struct LyricsView: View {
                     } else {
                         ScrollView {
                             Text(loaded.document.plainText)
-                                .font(.system(size: 22, weight: .medium))
+                                .font(.scaled(size: 22, weight: .medium))
                                 .lineSpacing(12).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(28)
+                                // A readable line length, centred, when the window is very wide.
+                                .frame(maxWidth: 820).frame(maxWidth: .infinity)
                         }
                     }
                 } else {
                     VStack(spacing: 14) {
-                        Image(systemName: "text.quote").font(.system(size: 36)).foregroundStyle(.secondary)
+                        Image(systemName: "text.quote").font(.scaled(size: 36)).foregroundStyle(.secondary)
                         Text(player.hasTrack ? "No lyrics for this track" : "Choose a track to see its lyrics")
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(.scaled(size: 20, weight: .semibold))
                         Text(player.hasTrack
                              ? "Search for synced or plain lyrics, or import a lyric file from your Mac."
                              : "Lyrics follow the track playing in Cover Flow.")
-                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                            .font(.scaled(size: 13)).foregroundStyle(.secondary)
                             .multilineTextAlignment(.center).frame(maxWidth: 340)
                         if let track = player.currentTrack {
                             HStack {
@@ -51,23 +53,23 @@ struct LyricsView: View {
                 }
             }
             if let error = lyrics.errorMessage {
-                Text(error).font(.system(size: 12)).foregroundStyle(.red)
+                Text(error).font(.scaled(size: 12)).foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 12)
             }
             Divider()
             VStack(spacing: 10) {
                 HStack {
                     if lyrics.loaded?.document.isSynced == true {
-                        Toggle("Follow playback", isOn: $followPlayback).toggleStyle(.checkbox).font(.system(size: 12))
+                        Toggle("Follow playback", isOn: $followPlayback).toggleStyle(.checkbox).font(.scaled(size: 12))
                     } else {
                         Text(lyrics.loaded == nil ? "LRC and plain lyrics" : "Untimed lyrics")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                            .font(.scaled(size: 12)).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if playbackActions == nil {
                         TransportControls(size: 26, showModes: false)
                     } else {
-                        Text("Space: pause / resume").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Space: pause / resume").font(.scaled(size: 11)).foregroundStyle(.secondary)
                     }
                 }
                 if let playbackActions {
@@ -96,11 +98,11 @@ struct LyricsView: View {
         HStack(spacing: 12) {
             ArtworkView(album: player.currentAlbum, pointSize: 54, cornerRadius: 4).frame(width: 54, height: 54)
             VStack(alignment: .leading, spacing: 4) {
-                ScrollingTrackTitle(player.currentTrack?.title ?? "Lyrics").font(.system(size: 18, weight: .semibold))
-                Text(player.currentTrack?.artist ?? "Cover Flow").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                ScrollingTrackTitle(player.currentTrack?.title ?? "Lyrics").font(.scaled(size: 18, weight: .semibold))
+                Text(player.currentTrack?.artist ?? "Cover Flow").font(.scaled(size: 13)).foregroundStyle(.secondary).lineLimit(1)
                 if let loaded = lyrics.loaded {
                     Text(loaded.imported ? "Saved lyrics" : loaded.source.lastPathComponent)
-                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.scaled(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                         .help(loaded.source.path)
                 }
             }
@@ -132,7 +134,7 @@ private struct SyncedLyricsView: View {
                     ForEach(document.cues) { cue in
                         Button { player.seek(to: document.playbackTime(for: cue)) } label: {
                             Text(cue.text.isEmpty ? "♪" : cue.text)
-                                .font(.system(size: 24, weight: .semibold))
+                                .font(.scaled(size: 24, weight: .semibold))
                                 .foregroundStyle(active == cue.id ? Palette.accent(scheme) : Color.secondary)
                                 .lineSpacing(6).multilineTextAlignment(.leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -144,6 +146,7 @@ private struct SyncedLyricsView: View {
                         .accessibilityValue(active == cue.id ? "Current lyric" : "")
                     }
                 }.padding(.horizontal, 28).padding(.vertical, 90)
+                    .frame(maxWidth: 820).frame(maxWidth: .infinity)
             }
             .onChange(of: active, initial: true) { follow(reader) }
             .onChange(of: followPlayback) { follow(reader) }

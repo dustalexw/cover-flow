@@ -4,6 +4,7 @@ struct MobileSettingsView: View {
   @EnvironmentObject private var scrobbler: LastFmScrobbler
   @EnvironmentObject private var library: LibraryStore
   @AppStorage("mobile.theme") private var theme = "system"
+  @AppStorage(PlayerEngine.autoMixDefaultsKey) private var autoMix = true
   @State private var apiKey = ""
   @State private var secret = ""
   @State private var error: String?
@@ -14,6 +15,12 @@ struct MobileSettingsView: View {
         Picker("Theme", selection: $theme) {
           ForEach(AppTheme.allCases) { Text($0.label).tag($0.rawValue) }
         }
+      }
+      Section("Playback") {
+        Toggle("AutoMix", isOn: $autoMix)
+        Text(
+          "Blends each song into the next like a DJ set, matching beats when two songs share a compatible tempo and crossfading when they don’t. Albums played in order keep their gapless joins."
+        ).font(.footnote).foregroundStyle(.secondary)
       }
       Section("Last.fm") {
         if scrobbler.connected {

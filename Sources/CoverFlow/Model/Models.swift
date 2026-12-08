@@ -2,7 +2,7 @@ import Foundation
 
 /// A single audio file in the collection. Importers determine whether the URL
 /// references the original source or an owned local copy.
-struct Track: Identifiable, Codable, Hashable {
+struct Track: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
     var fileURL: URL
     var title: String
@@ -19,16 +19,31 @@ struct Track: Identifiable, Codable, Hashable {
     var missingMetadata: Bool
     /// Used to detect the same recording imported from two different paths.
     var fingerprint: String
+    /// What mp3gain or aacgain last measured in the file. Optional so libraries saved
+    /// before volume analysis still decode unchanged.
+    var volume: VolumeReading? = nil
 
     var sortKey: (Int, Int, String) {
         (discNumber ?? 1, trackNumber ?? Int.max, fileURL.lastPathComponent.lowercased())
     }
 }
 
+/// How loud a song's file is, as mp3gain or aacgain measured it.
+struct VolumeReading: Codable, Hashable, Sendable {
+    /// The change, in dB, that would bring the song to the standard 89 dB.
+    var gain: Double
+    /// The loudest sample in the file, where 32767 is the most a file holds without clipping.
+    var peak: Double
+    /// The same two figures for the song's album as a whole, when it was measured with it.
+    var albumGain: Double? = nil
+    var albumPeak: Double? = nil
+    var measured: Date
+}
+
 /// A group of tracks presented as one record.
-struct Album: Identifiable, Codable, Hashable {
+struct Album: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
-    /// The key tracks are grouped by at import time. Stays stable when the user edits the display fields.
+    /// Import grouping key, refreshed when the user explicitly edits Album Artist.
     var groupKey: String
     var title: String
     var artist: String
@@ -49,6 +64,8 @@ struct Album: Identifiable, Codable, Hashable {
     var appearance: AlbumAppearance? = nil
     /// Back cover and disc (CD/vinyl label) art. Optional so older libraries decode unchanged.
     var extraImages: [AlbumImage]? = nil
+    /// Marked as a favorite. Optional so older libraries decode unchanged.
+    var favorite: Bool? = nil
 
     var backImage: AlbumImage? { extraImages?.first { $0.kind == .back } }
     /// Disc art in disc order (disc 1 first).
@@ -87,7 +104,7 @@ struct AlbumImage: Codable, Hashable, Sendable {
     var pixelHeight: Int
 }
 
-struct AlbumAppearance: Codable, Hashable {
+struct AlbumAppearance: Codable, Hashable, Sendable {
     var backgroundHex: String?
     var textHex: String?
     var accentHex: String?
@@ -119,7 +136,7 @@ struct AlbumAppearance: Codable, Hashable {
 }
 
 /// How Stable Diffusion reinterprets a scene.
-enum SceneRefinementStyle: String, Codable, CaseIterable, Identifiable {
+enum SceneRefinementStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Continues the cover's own imagery past its edges, in the same style.
     case extend
     /// Keeps the quilted scene's look and mostly smooths it.
