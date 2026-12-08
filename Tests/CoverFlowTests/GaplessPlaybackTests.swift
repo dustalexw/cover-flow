@@ -281,6 +281,19 @@ final class GaplessPlaybackTests: XCTestCase {
         }
     }
 
+    func testOutputThatWontStartIsExplainedInWords() {
+        // Core Audio's 'stop' (the output device isn't running) reads as advice, not a number.
+        let stop = NSError(domain: "com.apple.coreaudio.avfaudio", code: 1_937_010_544)
+        let explained = outputNotRunningError(stop) as NSError
+        XCTAssertTrue(explained.localizedDescription.contains("sound output"))
+        XCTAssertFalse(explained.localizedDescription.contains("1937010544"))
+        XCTAssertEqual((explained.userInfo[NSUnderlyingErrorKey] as? NSError)?.code, 1_937_010_544)
+        XCTAssertTrue(outputNotRunningError(nil).localizedDescription.contains("sound output"))
+        // Anything else passes through unchanged.
+        let other = NSError(domain: "StemMix", code: 2)
+        XCTAssertEqual(outputNotRunningError(other) as NSError, other)
+    }
+
     func testPlaybackOrderIncludesGaplessRepeatAndManualSkip() {
         XCTAssertEqual(PlaybackOrder.successor(after: 0, count: 3, repeatMode: .off), 1)
         XCTAssertNil(PlaybackOrder.successor(after: 2, count: 3, repeatMode: .off))
