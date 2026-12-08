@@ -592,6 +592,17 @@ real printed spine instead of a drawn one. Vinyl and cassette editions keep spin
 own (switch the edition at the top of the window), and the album panel's … menu has
 **Find Spine Online…** to open straight on that tab.
 
+### Find Artwork Automatically
+
+Select several albums (or none, for the whole collection) and choose **File › Find Artwork
+Automatically…**, **Find Artwork…** in the selection bar, or the item in an album's context
+menu. Tick the kinds of art to fetch: front and back covers, spines, disc art, vinyl and
+cassette edition art, artist logos, and album logos cut from the cover. Cover Flow finds each
+album on MusicBrainz and saves its best pick of each kind, the same pick Find Artwork Online
+would start with; progress shows in the status banner. Missing art is filled in and what the
+albums already have is kept, unless you tick **Replace art the albums already have**. Your
+ticks are remembered.
+
 ## Cover Lettering
 
 Turn on **View › Cover Lettering** (⇧⌘K, or Settings › Appearance) and the title and artist

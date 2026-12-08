@@ -552,6 +552,7 @@ private struct AlbumMoreMenu: View, Equatable {
             if !album.isDemo {
                 Button("Find Back Cover & Disc Art Online…") { downloadFormat = .cd; downloadKind = library.album(album.id)?.backImage == nil ? .back : .disc; downloadArtwork = true }
                 Button("Find Spine Online…") { downloadFormat = AnalogSettings.load().media(for: album); downloadKind = .spine; downloadArtwork = true }
+                Button("Find Artwork Automatically…") { state.autoArtwork = AutoArtworkRequest(albumIDs: [album.id]) }
                 Button("Fill In Missing Back & Disc Art Automatically") { library.findExtraArt([album.id]) }
                     .disabled(library.importProgress != nil)
             }

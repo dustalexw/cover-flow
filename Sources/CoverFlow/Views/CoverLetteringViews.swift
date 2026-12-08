@@ -448,5 +448,9 @@ struct LogoPickerSheets: ViewModifier {
                                  set: { state.albumLogoAlbum = $0 })) { ref in
                 AlbumLogoPicker(albumID: ref.id).environmentObject(library)
             }
+            .sheet(item: Binding(get: { active ? state.autoArtwork : nil },
+                                 set: { state.autoArtwork = $0 })) { request in
+                AutoArtworkView(request: request).environmentObject(library)
+            }
     }
 }

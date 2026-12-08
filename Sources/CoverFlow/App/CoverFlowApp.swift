@@ -28,6 +28,8 @@ final class AppState: ObservableObject {
     @Published var artistLogoAlbum: IDRef?
     /// The album whose title logo is being chosen.
     @Published var albumLogoAlbum: IDRef?
+    /// Albums Find Artwork Automatically is being set up for.
+    @Published var autoArtwork: AutoArtworkRequest?
     @Published var showQueue: Bool {
         didSet { UserDefaults.standard.set(showQueue, forKey: "showQueue") }
     }
@@ -212,6 +214,11 @@ struct AppCommands: Commands {
                 .keyboardShortcut("o")
             Button("Find Missing Back Covers & Disc Art") {
                 library.findExtraArt(library.albums.filter { library.needsExtraArt($0) }.map(\.id))
+            }
+            .disabled(library.importProgress != nil || library.albums.allSatisfy { $0.isDemo })
+            Button(state.selection.ids.isEmpty ? "Find Artwork Automatically…" : "Find Artwork Automatically for Selection…") {
+                let ids = state.selection.ids.isEmpty ? library.albums.map(\.id) : Array(state.selection.ids)
+                state.autoArtwork = AutoArtworkRequest(albumIDs: ids)
             }
             .disabled(library.importProgress != nil || library.albums.allSatisfy { $0.isDemo })
             Divider()
