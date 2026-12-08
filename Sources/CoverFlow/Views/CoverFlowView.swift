@@ -414,9 +414,14 @@ struct CoverItem: View {
     var media: PhysicalMedia = .cd
     @Environment(\.colorScheme) private var scheme
 
-    /// Vinyl and cassettes come out on their own while their album plays in the centre;
-    /// turning (F) toggles that, so it also puts a playing record back.
-    private var mediaOut: Bool { flipped != (isPlayingAlbum && isPlaying && emphasis > 0.98) }
+    /// Vinyl and cassettes come out on their own while their album plays in the centre,
+    /// and when the sleeve or case is turned over (F) to its back. A bare cassette has no
+    /// back to show, so turning it toggles which side faces you.
+    private var playingHere: Bool { isPlayingAlbum && isPlaying && emphasis > 0.98 }
+    private var mediaOut: Bool {
+        media == .cassette && !look.cased ? flipped != playingHere : flipped || playingHere
+    }
+    private var turnedOver: Bool { flipped && (media == .vinyl || look.cased) }
 
     /// The front (or back) of the case, sleeve or cassette. Compared by value so the
     /// frames of a scroll, which only change shade and shadow, don't rebuild it.
@@ -432,7 +437,7 @@ struct CoverItem: View {
                 if media == .vinyl {
                     VinylPackage(album: album, size: size, look: look, out: mediaOut,
                                  spinning: isPlayingAlbum && isPlaying, reduceMotion: reduceMotion,
-                                 scratchable: isPlayingAlbum && emphasis > 0.98)
+                                 scratchable: isPlayingAlbum && emphasis > 0.98, flipped: turnedOver)
                         .equatable()
                         // Shade and shadow change on every frame of a scroll, so keep them off the
                         // record and its jacket: a tint over the jacket and a shadow from a plain
@@ -440,11 +445,13 @@ struct CoverItem: View {
                         .overlay(Color.black.opacity((scheme == .dark ? 0.4 : 0.22) * shade)
                                     .frame(width: size, height: size).allowsHitTesting(false))
                         .background(Rectangle().fill(Color.black).frame(width: size * 0.98, height: size * 0.98)
-                                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3))
+                                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)
+                                        // Out of the way while the jacket turns over.
+                                        .opacity(turnedOver ? 0 : 1))
                 } else if media == .cassette {
                     CassettePackage(album: album, size: size, look: look, out: mediaOut,
                                     isPlayingAlbum: isPlayingAlbum, reduceMotion: reduceMotion,
-                                    scrubbable: isPlayingAlbum && emphasis > 0.98)
+                                    scrubbable: isPlayingAlbum && emphasis > 0.98, flipped: turnedOver)
                         .equatable()
                         .colorMultiply(Color(white: 1 - (scheme == .dark ? 0.4 : 0.22) * shade))
                         .background(Color.black.opacity(0.001))
@@ -496,10 +503,10 @@ struct CoverSleeve: View, Equatable {
 
     @ViewBuilder var body: some View {
         if media == .vinyl {
-            VinylJacket(album: album, size: size, finish: look.finish).equatable()
+            VinylJacketTurning(album: album, size: size, finish: look.finish, flipped: flipped, reduceMotion: reduceMotion)
         } else if media == .cassette {
             if look.cased {
-                CassetteCase(album: album, size: size).equatable()
+                CassetteCaseTurning(album: album, size: size, flipped: flipped, reduceMotion: reduceMotion)
             } else {
                 CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: false, side: "A", onShelf: true)
                     .equatable()
@@ -554,10 +561,10 @@ struct AlbumCaption: View {
 
     private func flipHelp(_ album: Album) -> String {
         if media == .vinyl {
-            return "Slide the record out of its sleeve, or back in (F or Option-click). It comes out on its own while the album plays. Right-click to choose this album’s media."
+            return "Turn the sleeve over to its back, with the record slid out (F or Option-click). The record also comes out on its own while the album plays. Right-click to choose this album’s media."
         }
         if media == .cassette {
-            return "Take the cassette out of its case, or put it back (F or Option-click). It comes out on its own while the album plays. Right-click to choose this album’s media."
+            return "Turn the case over to the J-card’s back, with the cassette out (F or Option-click); a cassette without its case turns to side B. It also comes out on its own while the album plays. Right-click to choose this album’s media."
         }
         switch turnStyle {
         case .jewelCase:
