@@ -28,6 +28,8 @@ struct ImmersiveArtworkScene: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: CGImage?
+    /// A tiny copy of the scene that drifts slowly over it, so the surroundings feel alive.
+    @State private var glow: CGImage?
     @State private var shownKey = ""
     private var layout: ImmersiveSceneLayout? { .make(viewport: viewport, cover: cover) }
     private var key: String { album.artworkKey + "|" + album.panelAppearance.immersiveKey + "|" + (layout?.key ?? "none") }
@@ -41,6 +43,9 @@ struct ImmersiveArtworkScene: View {
             if let image, shownKey == key {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high)
                     .frame(width: viewport.width, height: viewport.height).transition(.opacity)
+                if let glow, !reduceMotion {
+                    DriftingGlow(image: glow, viewport: viewport, cover: cover).transition(.opacity)
+                }
             }
             LinearGradient(colors: [.black.opacity(0.32), .clear, .clear, .black.opacity(0.48)],
                            startPoint: .top, endPoint: .bottom)
@@ -54,6 +59,49 @@ struct ImmersiveArtworkScene: View {
             let next = await library.artwork.scenes.immersiveScene(for: album, layout: layout)
             guard !Task.isCancelled else { return }
             image = next; shownKey = key
+            glow = next.flatMap(Self.glowImage)
+        }
+    }
+
+    /// The scene reduced to a handful of color blobs; upscaled, it is a soft wash of light.
+    static func glowImage(_ scene: CGImage) -> CGImage? {
+        guard let medium = ScenePixels(image: scene, width: 160, height: 100)?.image else { return nil }
+        return ScenePixels(image: medium, width: 20, height: 12)?.image
+    }
+}
+
+/// Two enlarged, heavily blurred washes of the scene's own colors that drift and turn
+/// very slowly over it. They fade out toward the cover so its edges stay seamless,
+/// and they are only transforms of a tiny bitmap, so the animation costs almost nothing.
+private struct DriftingGlow: View {
+    let image: CGImage
+    let viewport: CGSize
+    let cover: CGRect
+    @State private var phase = false
+    var body: some View {
+        let side = max(viewport.width, viewport.height) * 1.25
+        let w = viewport.width, h = viewport.height
+        ZStack {
+            Image(decorative: image, scale: 1).resizable().interpolation(.high)
+                .frame(width: side, height: side * 0.65)
+                .rotationEffect(.degrees(phase ? 9 : -7))
+                .offset(x: phase ? w * 0.07 : -w * 0.05, y: phase ? -h * 0.05 : h * 0.04)
+            Image(decorative: image, scale: 1).resizable().interpolation(.high)
+                .frame(width: side * 0.9, height: side * 0.9)
+                .scaleEffect(x: -1, y: -1)
+                .rotationEffect(.degrees(phase ? -14 : 11))
+                .offset(x: phase ? -w * 0.06 : w * 0.05, y: phase ? h * 0.06 : -h * 0.03)
+                .opacity(0.7)
+        }
+        .frame(width: w, height: h)
+        .mask(RadialGradient(colors: [.clear, .white],
+                             center: UnitPoint(x: cover.midX / max(1, w), y: cover.midY / max(1, h)),
+                             startRadius: min(cover.width, cover.height) * 0.5,
+                             endRadius: max(w, h) * 0.7))
+        .opacity(0.28)
+        .blendMode(.screen)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 28).repeatForever(autoreverses: true)) { phase = true }
         }
     }
 }

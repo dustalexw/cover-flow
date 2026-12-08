@@ -115,7 +115,7 @@ actor AlbumSceneStore {
 
     static func immersiveKey(for album: Album, layout: ImmersiveSceneLayout) -> String {
         let style = album.panelAppearance.immersiveRequestedRefinement?.rawValue ?? "base"
-        return "\(album.artworkKey)-immersive-v3-\(style)-\(layout.key)-\(album.panelAppearance.immersiveKey.stableHash)"
+        return "\(album.artworkKey)-immersive-v4-\(style)-\(layout.key)-\(album.panelAppearance.immersiveKey.stableHash)"
     }
 
     func immersiveScene(for album: Album, layout: ImmersiveSceneLayout) async -> CGImage? {
@@ -131,12 +131,16 @@ actor AlbumSceneStore {
         }
         let sourceURL = artworkDirectory.appendingPathComponent(file)
         let work = Task.detached(priority: .userInitiated) { () -> SceneRefinementOutcome in
-            guard let cover = Self.thumbnail(sourceURL),
-                  let base = AlbumSceneGenerator.generate(from: cover, seed: key.stableHash,
-                    size: layout.size, coverFrame: layout.cover, extensionTexture: 0.28) else { return .failed("The artwork scene couldn’t be prepared.") }
+            // Streams the cover's own edges outward rather than pasting patches of it,
+            // which looked clone-stamped on detailed covers.
+            guard let cover = Self.thumbnail(sourceURL, maxPixelSize: 1600),
+                  let base = ImmersiveSceneGenerator.generate(from: cover, size: layout.size,
+                    coverFrame: layout.cover, seed: key.stableHash) else { return .failed("The artwork scene couldn’t be prepared.") }
             if !Task.isCancelled, let style = settings.immersiveRequestedRefinement, AlbumSceneRefiner.isAvailable {
+                // The streamed scene is already a continuation of the cover, so it isn't
+                // replaced by mirrored copies of the cover before refinement.
                 let result = await AlbumSceneRefiner.shared.refine(base, cover: layout.cover,
-                    seed: key.stableHash, style: style)
+                    seed: key.stableHash, style: style, echoesCover: false)
                 if case .refined = result { return result }
             }
             return .refined(base)
@@ -153,23 +157,23 @@ actor AlbumSceneStore {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         // Keep one layout per style, so switching styles reuses saved scenes
         // while resizing or replacing artwork cannot grow the cache indefinitely.
-        let styleMarker = "-immersive-v3-" + (settings.immersiveRequestedRefinement?.rawValue ?? "base") + "-"
+        let styleMarker = "-immersive-v4-" + (settings.immersiveRequestedRefinement?.rawValue ?? "base") + "-"
         for old in files where old.lastPathComponent.hasPrefix(album.id.uuidString + "-")
             && old.lastPathComponent.contains("-immersive-") && old.lastPathComponent != destination.lastPathComponent {
             let name = old.lastPathComponent
-            if !name.hasPrefix(album.artworkKey + "-") || !name.contains("-immersive-v3-") || name.contains(styleMarker) {
+            if !name.hasPrefix(album.artworkKey + "-") || !name.contains("-immersive-v4-") || name.contains(styleMarker) {
                 try? FileManager.default.removeItem(at: old)
             }
         }
         return image
     }
 
-    private static func thumbnail(_ url: URL) -> CGImage? {
+    private static func thumbnail(_ url: URL, maxPixelSize: Int = 1024) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1024
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ] as CFDictionary)
     }
 

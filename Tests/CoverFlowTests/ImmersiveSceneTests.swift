@@ -134,4 +134,65 @@ final class ImmersiveSceneTests: XCTestCase {
         XCTAssertNil(AlbumSceneGenerator.generate(from:image,seed:42,analyzeText:false,
                        size:CGSize(width:256,height:144),coverFrame:CGRect(x:-10,y:0,width:96,height:96)))
     }
+
+    func testStreamedExtensionKeepsTheCoverAndContinuesItsEdgesWithoutASeam() throws {
+        // Left half blue-ish, right half orange-ish, with a sharp feature on the left edge.
+        var cover = ScenePixels(width: 64, height: 64)
+        for y in 0..<64 { for x in 0..<64 {
+            let i = (y * 64 + x) * 4
+            cover.bytes[i] = x < 32 ? 40 : 210
+            cover.bytes[i + 1] = 110
+            cover.bytes[i + 2] = x < 32 ? 200 : 50
+        } }
+        let image = try XCTUnwrap(cover.image)
+        let frame = CGRect(x: 80, y: 24, width: 96, height: 96)
+        let size = CGSize(width: 256, height: 144)
+        let scene = try XCTUnwrap(ImmersiveSceneGenerator.generate(from: image, size: size, coverFrame: frame, seed: 7))
+        XCTAssertEqual(scene.width, 256); XCTAssertEqual(scene.height, 144)
+        let pixels = try XCTUnwrap(ScenePixels(image: scene, width: 256, height: 144))
+        func color(_ x: Int, _ y: Int) -> [Double] {
+            let i = (y * 256 + x) * 4
+            return (0..<3).map { Double(pixels.bytes[i + $0]) }
+        }
+        // The cover itself is unchanged.
+        for (x, expected) in [(100, [40.0, 110, 200]), (160, [210.0, 110, 50])] {
+            for (value, target) in zip(color(x, 72), expected) { XCTAssertEqual(value, target, accuracy: 1) }
+        }
+        // Just outside each side continues that side's color: no seam at the edge.
+        for (x, expected) in [(79, [40.0, 110, 200]), (176, [210.0, 110, 50])] {
+            for (value, target) in zip(color(x, 72), expected) { XCTAssertEqual(value, target, accuracy: 24) }
+        }
+        // Far away the halves have blended rather than repeating the cover's hard split.
+        let far = color(4, 4), farRight = color(251, 139)
+        XCTAssertLessThan(abs(far[0] - farRight[0]), 170)
+        XCTAssertTrue((0..<(256 * 144)).allSatisfy { pixels.bytes[$0 * 4 + 3] == 255 })
+        // Same inputs, same scene (it's cached on disk by key).
+        let again = try XCTUnwrap(ImmersiveSceneGenerator.generate(from: image, size: size, coverFrame: frame, seed: 7))
+        XCTAssertEqual(ScenePixels(image: again, width: 256, height: 144)?.bytes, pixels.bytes)
+        XCTAssertNil(ImmersiveSceneGenerator.generate(from: image, size: size,
+                                                      coverFrame: CGRect(x: -10, y: 0, width: 96, height: 96), seed: 7))
+        XCTAssertNil(ImmersiveSceneGenerator.generate(from: image, size: CGSize(width: CGFloat.nan, height: 100),
+                                                      coverFrame: frame, seed: 7))
+    }
+
+    func testStreamedExtensionNeverCopiesCoverDetailFarFromTheCover() throws {
+        // A fine checkerboard: patch-based extension would paste it around the cover.
+        var cover = ScenePixels(width: 96, height: 96)
+        for y in 0..<96 { for x in 0..<96 {
+            let on = (x / 4 + y / 4) % 2 == 0
+            let i = (y * 96 + x) * 4
+            for c in 0..<3 { cover.bytes[i + c] = on ? 230 : 20 }
+        } }
+        let image = try XCTUnwrap(cover.image)
+        let scene = try XCTUnwrap(ImmersiveSceneGenerator.generate(from: image, size: CGSize(width: 400, height: 240),
+            coverFrame: CGRect(x: 152, y: 72, width: 96, height: 96), seed: 1))
+        let pixels = try XCTUnwrap(ScenePixels(image: scene, width: 400, height: 240))
+        // Neighboring pixels far to the left differ only by grain, not by checker contrast.
+        var largest = 0
+        for x in 10..<60 {
+            let a = Int(pixels.bytes[(120 * 400 + x) * 4]), b = Int(pixels.bytes[(120 * 400 + x + 4) * 4])
+            largest = max(largest, abs(a - b))
+        }
+        XCTAssertLessThan(largest, 30)
+    }
 }
