@@ -173,14 +173,11 @@ enum SpineMetrics {
         return CGSize(width: (base.width * s).rounded(), height: (height * s).rounded())
     }
 
-    /// Height over width of the album's scanned spine for this media, when it has one
-    /// (an image scanned lying down counts as standing up).
+    /// A per-spine height for scanned spines: none, so the shelf stays uniform.
     static func scanAspect(_ album: Album, _ media: PhysicalMedia) -> CGFloat? {
-        // A scanned spine keeps its own proportions (height over width, read upright:
-        // a scan lying on its side is turned, as SpineScanView shows it).
-        guard let scan = album.spineImage(for: media), scan.pixelWidth > 0, scan.pixelHeight > 0 else { return nil }
-        // Spines are long and thin, so standing up the long side is the height.
-        return CGFloat(max(scan.pixelWidth, scan.pixelHeight)) / CGFloat(min(scan.pixelWidth, scan.pixelHeight))
+        // Every spine of a media stands the same height; a scan is stretched to it
+        // (SpineScanView) rather than given its own.
+        nil
     }
 
     /// Splits spines into shelf rows that fit `available` points, in order.
@@ -362,7 +359,8 @@ struct SpineSizeControl: View {
     }
 }
 
-/// A scanned spine filling the spine. Scans are usually upright; one scanned lying down
+/// A scanned spine stretched to fill the spine, so all of it always shows and every spine
+/// on the shelf stays the same height. Scans are usually upright; one scanned lying down
 /// (wider than tall) is turned to read top to bottom, as spines do.
 struct SpineScanView: View {
     let image: AlbumImage
@@ -370,7 +368,7 @@ struct SpineScanView: View {
 
     var body: some View {
         let lying = image.pixelWidth > image.pixelHeight
-        AlbumImageView(image: image, pointSize: max(size.width, size.height), cornerRadius: 0, fill: true)
+        AlbumImageView(image: image, pointSize: max(size.width, size.height), cornerRadius: 0, stretch: true)
             .frame(width: lying ? size.height : size.width, height: lying ? size.width : size.height)
             .rotationEffect(.degrees(lying ? 90 : 0))
             .frame(width: size.width, height: size.height)
