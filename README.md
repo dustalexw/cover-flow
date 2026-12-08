@@ -32,6 +32,18 @@ queue. Your original audio file stays on disk; removing the last track removes
 the empty album. On iPad, touch and hold a track for the same action; only the
 app’s imported copy is deleted.
 
+## Save edits to your audio files (macOS)
+
+Turn on **Settings › Editing › Save album and track edits to the audio files** (or the
+**Also save changes** checkbox in Edit Album Info / Edit Track Info) and edits are
+written into the files' tags too: title, artist, album, album artist, year, genre, and
+track and disc numbers, so other apps see them. Album-wide fields are written only when
+you change them, so tracks keep their own years and genres otherwise. Values a file
+already has are left alone (a `1997-05-21` date stays when the year is 1997, and `3/12`
+keeps its `/12`), and untouched files aren't rewritten. Each file is edited as a copy
+that replaces it only after the new tags are read back and checked; artwork and other
+tags are kept. Off by default; with it off, edits stay in Cover Flow's library.
+
 ## Back covers and disc art (macOS)
 
 In Cover Flow, press **F**, Option-click the centred cover, or click **Flip** under it to
@@ -425,10 +437,23 @@ that both architectures are present before signing the package.
 ## Music visualizer
 
 Click the waveform button or press **⌘3**. The default native Metal renderer has
-four styles: **Pulse**, **Aurora**, **Spectrum** and **Nebula**. It renders at the
-window’s backing resolution, with antialiased lines, layered glow and color
-mapping that preserves highlights. The High setting targets 60 fps; Balanced
-uses 30 fps. Actual performance depends on the Mac and window size.
+eight styles: **Pulse**, **Aurora** (flowing, colour-shifting curtains of light with
+rays and a reflection on still water), **Spectrum** and **Nebula**; the psychedelic
+**Kaleidoscope** (a mirrored, morphing fractal mandala with petals from the
+spectrum) and **Liquid** (melting, swirling colour with contour lines and bass
+ripples); and the spacey **Hyperspace** (stars streaking past, faster as the music
+gets louder) and **Galaxy** (a spiral galaxy whose core swells with the bass,
+with a ring of the spectrum in orbit). It renders at the window’s backing
+resolution, with antialiased lines, layered glow and color mapping that preserves
+highlights. The High setting follows the display’s refresh rate (120 Hz on
+ProMotion); Balanced uses 30 fps. Actual performance depends on the Mac and window
+size.
+
+Every style reacts to beats: kicks are detected from sudden rises in the low end
+(an adaptive threshold, so steady bass doesn't keep triggering), and each one
+punches the picture (shockwave rings, zooms, flares) and steps the colours. Motion
+runs faster in loud, busy passages and slows in quiet ones. Audio comes from each
+output cycle, about 10 ms at a time, so the picture moves with what you hear.
 
 Bass, midrange, treble and transients drive separate visual elements. The analyser
 combines stereo power after the FFT, keeps quiet recordings visible, and avoids
