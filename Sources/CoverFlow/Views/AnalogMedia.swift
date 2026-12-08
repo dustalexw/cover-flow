@@ -172,12 +172,8 @@ struct VinylPackage: View {
                 .animation(reduceMotion ? .easeOut(duration: 0.2)
                            : .spring(response: 0.7, dampingFraction: 0.84).delay(out ? 0.05 : 0), value: out)
                 .accessibilityHidden(true)
-            if look.innerSleeve {
-                InnerSleeve(size: size)
-                    .offset(x: size * 0.045)
-                    .accessibilityHidden(true)
-            }
-            VinylJacketTurning(album: album, size: size, finish: look.finish, flipped: flipped, reduceMotion: reduceMotion)
+            VinylJacketTurning(album: album, size: size, finish: look.finish, innerSleeve: look.innerSleeve,
+                               flipped: flipped, reduceMotion: reduceMotion)
         }
         .frame(width: size, height: size)
     }
@@ -189,12 +185,22 @@ struct VinylJacketTurning: View {
     let album: Album
     let size: CGFloat
     let finish: SleeveFinish
+    /// The paper inner sleeve peeking out of the open edge. It turns with the jacket, so
+    /// nothing white is left standing behind it.
+    var innerSleeve = false
     let flipped: Bool
     let reduceMotion: Bool
 
     var body: some View {
         FlippableCover(angle: flipped ? 180 : 0, reduceMotion: reduceMotion) {
-            VinylJacket(album: album, size: size, finish: finish).equatable()
+            ZStack {
+                if innerSleeve {
+                    InnerSleeve(size: size)
+                        .offset(x: size * 0.045)
+                        .accessibilityHidden(true)
+                }
+                VinylJacket(album: album, size: size, finish: finish).equatable()
+            }
         } back: {
             EditionBackCover(album: album, size: size, media: .vinyl, cornerRadius: 1.5)
         }

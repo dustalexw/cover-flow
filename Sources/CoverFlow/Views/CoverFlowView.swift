@@ -130,6 +130,8 @@ struct CoverFlowView: View {
     @State private var selectionDragStart: Int?
     /// The album turned over to show its back cover (only ever the centred one).
     @State private var flippedAlbumID: UUID?
+    /// The record or cassette taken out by hand (the Record / Cassette button).
+    @State private var outAlbumID: UUID?
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -148,7 +150,9 @@ struct CoverFlowView: View {
                     artworkStage(size: size, unit: unit, look: look)
 
                     AlbumCaption(album: current, compact: compactCaption, onPlay: playCurrent, onTracks: openCurrent,
-                                 isFlipped: current != nil && current?.id == flippedAlbumID, onFlip: toggleFlip, turnStyle: turnStyle,
+                                 isFlipped: current != nil && current?.id == flippedAlbumID, onFlip: toggleFlip,
+                                 isOut: current != nil && current?.id == outAlbumID, onToggleOut: toggleOut, cased: look.cased,
+                                 turnStyle: turnStyle,
                                  media: current.map { look.media(for: $0) } ?? .cd)
                         .frame(height: captionHeight)
                         .padding(.top, CoverFlowLayout.captionSpacing)
@@ -198,6 +202,7 @@ struct CoverFlowView: View {
         .onChange(of: flow.index) {
             if let id = albums[safe: flow.index]?.id, id != state.browsedAlbumID { state.browsedAlbumID = id }
             if flippedAlbumID != nil && flippedAlbumID != albums[safe: flow.index]?.id { setFlipped(nil) }
+            if outAlbumID != nil && outAlbumID != albums[safe: flow.index]?.id { outAlbumID = nil }
         }
         .onChange(of: state.revealRequest) {
             guard let req = state.revealRequest, let i = albums.firstIndex(where: { $0.id == req.id }) else { return }
@@ -216,7 +221,7 @@ struct CoverFlowView: View {
                        playingAlbumID: player.currentAlbumID,
                        // A record held by hand or a winding tape stays out of its sleeve or case.
                        isPlaying: player.isPlaying || player.isScratching || player.tapeWind != nil,
-                       reduceMotion: reduceMotion, flippedAlbumID: flippedAlbumID, turnStyle: turnStyle, look: look) { index in
+                       reduceMotion: reduceMotion, flippedAlbumID: flippedAlbumID, outAlbumID: outAlbumID, turnStyle: turnStyle, look: look) { index in
             handleTap(index)
         }
         .frame(maxWidth: .infinity)
@@ -313,6 +318,12 @@ struct CoverFlowView: View {
         setFlipped(flippedAlbumID == album.id ? nil : album.id)
     }
 
+    /// Slides the record out of its sleeve or the cassette out of its case, or back.
+    private func toggleOut() {
+        guard let album = current else { return }
+        outAlbumID = outAlbumID == album.id ? nil : album.id
+    }
+
     private func setFlipped(_ id: UUID?) {
         withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.6, dampingFraction: 0.86)) {
             flippedAlbumID = id
@@ -329,6 +340,7 @@ struct CoverFlowStage: View, Animatable {
     let isPlaying: Bool
     let reduceMotion: Bool
     var flippedAlbumID: UUID? = nil
+    var outAlbumID: UUID? = nil
     var turnStyle: CoverTurnStyle = .flipWithDiscs
     /// Vinyl and cassette look, and which media each album is shown as.
     var look = AnalogLook()
@@ -351,7 +363,8 @@ struct CoverFlowStage: View, Animatable {
                     CoverItem(album: albums[i], size: coverSize,
                               isPlayingAlbum: albums[i].id == playingAlbumID, isPlaying: isPlaying,
                               emphasis: max(0, 1 - abs(d)), shade: min(abs(d), 1),
-                              flipped: albums[i].id == flippedAlbumID, reduceMotion: reduceMotion, turnStyle: turnStyle,
+                              flipped: albums[i].id == flippedAlbumID, pulledOut: albums[i].id == outAlbumID,
+                              reduceMotion: reduceMotion, turnStyle: turnStyle,
                               look: look, media: look.media(for: albums[i]))
                         .modifier(CoverTransform(d: d, size: coverSize, reduceMotion: reduceMotion))
                         .zIndex(-abs(d))
@@ -406,6 +419,8 @@ struct CoverItem: View {
     let shade: Double
     /// Turned over to show the back cover, with any disc art slid out to the right.
     var flipped = false
+    /// The record or cassette taken out by hand.
+    var pulledOut = false
     var reduceMotion = false
     /// How turning the cover over looks (Settings › Back Covers & Disc Art).
     var turnStyle: CoverTurnStyle = .flipWithDiscs
@@ -418,8 +433,11 @@ struct CoverItem: View {
     /// and when the sleeve or case is turned over (F) to its back. A bare cassette has no
     /// back to show, so turning it toggles which side faces you.
     private var playingHere: Bool { isPlayingAlbum && isPlaying && emphasis > 0.98 }
+    /// Out: taken out by hand (Record / Cassette) or playing here; either one toggles the
+    /// other, so a playing record can be put away. A bare cassette has no case to come
+    /// out of: turning it shows side B.
     private var mediaOut: Bool {
-        media == .cassette && !look.cased ? flipped != playingHere : flipped || playingHere
+        media == .cassette && !look.cased ? flipped : pulledOut != playingHere
     }
     private var turnedOver: Bool { flipped && (media == .vinyl || look.cased) }
 
@@ -498,12 +516,14 @@ struct CoverSleeve: View, Equatable {
         lhs.size == rhs.size && lhs.media == rhs.media && lhs.flipped == rhs.flipped
             && lhs.reduceMotion == rhs.reduceMotion && lhs.turnStyle == rhs.turnStyle
             && lhs.look.finish == rhs.look.finish && lhs.look.cased == rhs.look.cased && lhs.look.shell == rhs.look.shell
+            && lhs.look.innerSleeve == rhs.look.innerSleeve
             && lhs.album == rhs.album
     }
 
     @ViewBuilder var body: some View {
         if media == .vinyl {
-            VinylJacketTurning(album: album, size: size, finish: look.finish, flipped: flipped, reduceMotion: reduceMotion)
+            VinylJacketTurning(album: album, size: size, finish: look.finish, innerSleeve: look.innerSleeve,
+                               flipped: flipped, reduceMotion: reduceMotion)
         } else if media == .cassette {
             if look.cased {
                 CassetteCaseTurning(album: album, size: size, flipped: flipped, reduceMotion: reduceMotion)
@@ -551,6 +571,11 @@ struct AlbumCaption: View {
     let onTracks: () -> Void
     var isFlipped = false
     var onFlip: (() -> Void)? = nil
+    /// The record or cassette is out of its sleeve or case (by hand).
+    var isOut = false
+    var onToggleOut: (() -> Void)? = nil
+    /// Cassettes are shown in their cases.
+    var cased = true
     var turnStyle: CoverTurnStyle = .flipWithDiscs
     var media: PhysicalMedia = .cd
     @EnvironmentObject private var library: LibraryStore
@@ -561,10 +586,11 @@ struct AlbumCaption: View {
 
     private func flipHelp(_ album: Album) -> String {
         if media == .vinyl {
-            return "Turn the sleeve over to its back, with the record slid out (F or Option-click). The record also comes out on its own while the album plays. Right-click to choose this album’s media."
+            return isFlipped ? "Show the front of the sleeve (F)" : "Turn the sleeve over to its back (F or Option-click). Right-click to choose this album’s media."
         }
         if media == .cassette {
-            return "Turn the case over to the J-card’s back, with the cassette out (F or Option-click); a cassette without its case turns to side B. It also comes out on its own while the album plays. Right-click to choose this album’s media."
+            if !cased { return isFlipped ? "Turn the cassette back to side A (F)" : "Turn the cassette over to side B (F or Option-click). Right-click to choose this album’s media." }
+            return isFlipped ? "Show the front of the case (F)" : "Turn the case over to the J-card’s back (F or Option-click). Right-click to choose this album’s media."
         }
         switch turnStyle {
         case .jewelCase:
@@ -628,12 +654,23 @@ struct AlbumCaption: View {
                         }
                         .buttonStyle(PillButtonStyle())
                         .help("Show the track list (Return)")
+                        if let onToggleOut, media == .vinyl || (media == .cassette && cased) {
+                            // Out or back in, independent of turning the sleeve over.
+                            Button(action: onToggleOut) {
+                                Label(media == .vinyl ? "Record" : "Cassette", systemImage: media.symbol)
+                            }
+                            .buttonStyle(PillButtonStyle())
+                            .help(media == .vinyl
+                                  ? "Slide the record out of its sleeve, or back in. It comes out on its own while the album plays."
+                                  : "Take the cassette out of its case, or put it back. It comes out on its own while the album plays.")
+                            .contextMenu { AlbumMediaPicker(albumID: album.id) }
+                        }
                         if let onFlip {
                             Button(action: onFlip) {
-                                if media == .vinyl {
-                                    Label("Record", systemImage: PhysicalMedia.vinyl.symbol)
-                                } else if media == .cassette {
-                                    Label("Cassette", systemImage: PhysicalMedia.cassette.symbol)
+                                if media == .cassette && !cased {
+                                    Label(isFlipped ? "Side A" : "Side B", systemImage: "rectangle.2.swap")
+                                } else if media == .vinyl || media == .cassette {
+                                    Label(isFlipped ? "Front" : "Flip", systemImage: "rectangle.2.swap")
                                 } else if turnStyle == .jewelCase {
                                     Label(isFlipped ? "Close" : "Open", systemImage: "opticaldisc")
                                 } else {
