@@ -60,4 +60,14 @@ final class CoverFlowThemeTests: XCTestCase {
         XCTAssertGreaterThan(SpineMetrics.size(for: .vinyl).height, SpineMetrics.size(for: .cd).height)
         XCTAssertLessThan(SpineMetrics.size(for: .cassette).height, SpineMetrics.size(for: .cd).height)
     }
+
+    func testSpineSizeScalesAndStaysWithinRange() {
+        let normal = SpineMetrics.size(for: .cd)
+        let big = SpineMetrics.size(for: .cd, scale: 2)
+        XCTAssertEqual(big.width, normal.width * 2, accuracy: 1)
+        XCTAssertEqual(big.height, normal.height * 2, accuracy: 1)
+        XCTAssertEqual(SpineMetrics.clampScale(10), SpineMetrics.scaleRange.upperBound)
+        XCTAssertEqual(SpineMetrics.clampScale(0), SpineMetrics.scaleRange.lowerBound)
+        XCTAssertEqual(SpineMetrics.size(for: .vinyl, scale: 99), SpineMetrics.size(for: .vinyl, scale: SpineMetrics.scaleRange.upperBound))
+    }
 }

@@ -12,6 +12,9 @@ struct SpineShelfView: View {
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var state: AppState
     @AppStorage(CoverFlowTheme.defaultsKey) private var theme: CoverFlowTheme = .standard
+    /// Spine size, from the slider, a pinch, or ⌘+ / ⌘− / ⌘0. Remembered between launches.
+    @AppStorage(SpineMetrics.scaleKey) private var scale: Double = 1
+    @State private var pinchBase: Double?
     @Environment(\.colorScheme) private var scheme
     @FocusState private var focused: Bool
 
@@ -20,16 +23,16 @@ struct SpineShelfView: View {
             AnalogLookReader { look in
                 let medias = albums.map { look.media(for: $0) }
                 let available = max(120, geometry.size.width - SpineMetrics.margin * 2)
-                let rows = SpineMetrics.rows(widths: medias.map { SpineMetrics.size(for: $0).width },
+                let rows = SpineMetrics.rows(widths: medias.map { SpineMetrics.size(for: $0, scale: scale).width },
                                              available: available)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(rows, id: \.lowerBound) { row in
-                                let height = row.map { SpineMetrics.size(for: medias[$0]).height }.max() ?? 0
+                                let height = row.map { SpineMetrics.size(for: medias[$0], scale: scale).height }.max() ?? 0
                                 HStack(alignment: .bottom, spacing: SpineMetrics.spacing) {
                                     ForEach(row, id: \.self) { i in
-                                        SpineView(album: albums[i], media: medias[i], theme: theme,
+                                        SpineView(album: albums[i], media: medias[i], theme: theme, scale: scale,
                                                   isPlayingAlbum: albums[i].id == player.currentAlbumID,
                                                   isSelected: state.selection.ids.contains(albums[i].id),
                                                   isBrowsed: albums[i].id == state.browsedAlbumID) {
@@ -61,6 +64,17 @@ struct SpineShelfView: View {
                 }
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            SpineSizeControl(scale: $scale)
+                .padding(12)
+        }
+        .simultaneousGesture(MagnifyGesture()
+            .onChanged { value in
+                let base = pinchBase ?? scale
+                if pinchBase == nil { pinchBase = base }
+                scale = SpineMetrics.clampScale(base * value.magnification)
+            }
+            .onEnded { _ in pinchBase = nil })
         .foregroundStyle(themeColors.map { AnyShapeStyle($0.foreground.color) } ?? AnyShapeStyle(HierarchicalShapeStyle.primary))
         .focusable().focused($focused).focusEffectDisabled()
         .onAppear { focused = true }
@@ -73,8 +87,14 @@ struct SpineShelfView: View {
         .onKeyPress(.leftArrow, phases: [.down, .repeat]) { _ in move(-1); return .handled }
         .onKeyPress(.rightArrow, phases: [.down, .repeat]) { _ in move(1); return .handled }
         .onKeyPress(phases: .down) { event in
-            guard event.modifiers.contains(.command), event.characters.lowercased() == "a" else { return .ignored }
-            state.selection.selectAll(albums.map(\.id))
+            guard event.modifiers.contains(.command) else { return .ignored }
+            switch event.characters.lowercased() {
+            case "a": state.selection.selectAll(albums.map(\.id))
+            case "=", "+": scale = SpineMetrics.clampScale(scale + SpineMetrics.scaleStep)
+            case "-": scale = SpineMetrics.clampScale(scale - SpineMetrics.scaleStep)
+            case "0": scale = 1
+            default: return .ignored
+            }
             return .handled
         }
         .accessibilityElement(children: .contain)
@@ -125,14 +145,20 @@ enum SpineMetrics {
     /// How far a hovered spine is drawn forward (up), kept clear above each row.
     static let pullOut: CGFloat = 10
     static let shelfClearance: CGFloat = 34
+    static let scaleKey = "spines.scale"
+    static let scaleRange: ClosedRange<Double> = 0.5...2.5
+    static let scaleStep = 0.15
+
+    static func clampScale(_ value: Double) -> Double { value.clamped(scaleRange.lowerBound, scaleRange.upperBound) }
 
     /// Real proportions, made readable: a CD jewel case spine is about 10 × 125 mm, an LP
     /// jacket's 3 × 315 mm (widened so the text fits), a cassette case's 17 × 109 mm.
-    static func size(for media: PhysicalMedia) -> CGSize {
+    static func size(for media: PhysicalMedia, scale: Double = 1) -> CGSize {
+        let s = CGFloat(clampScale(scale))
         switch media {
-        case .vinyl: return CGSize(width: 13, height: 250)
-        case .cassette: return CGSize(width: 22, height: 132)
-        default: return CGSize(width: 17, height: 190)
+        case .vinyl: return CGSize(width: (13 * s).rounded(), height: (250 * s).rounded())
+        case .cassette: return CGSize(width: (22 * s).rounded(), height: (132 * s).rounded())
+        default: return CGSize(width: (17 * s).rounded(), height: (190 * s).rounded())
         }
     }
 
@@ -162,6 +188,7 @@ struct SpineView: View {
     let album: Album
     let media: PhysicalMedia
     let theme: CoverFlowTheme
+    var scale: Double = 1
     let isPlayingAlbum: Bool
     let isSelected: Bool
     let isBrowsed: Bool
@@ -172,14 +199,14 @@ struct SpineView: View {
     @State private var hover = false
     @AppStorage(CoverLetteringMatcher.defaultsKey) private var coverLettering = false
 
-    private var size: CGSize { SpineMetrics.size(for: media) }
+    private var size: CGSize { SpineMetrics.size(for: media, scale: scale) }
     /// A scanned spine from Find Artwork Online, for this media.
     private var scan: AlbumImage? { album.spineImage(for: media) }
     /// The cover's matched lettering, when Cover Lettering is on and it has been read.
     private var letteringFont: Font? {
         guard coverLettering, let lettering = album.lettering, lettering.artworkVersion == album.artworkVersion,
               let font = lettering.title else { return nil }
-        return font.font(size: min(size.width * 0.52, 10.5))
+        return font.font(size: min(size.width * 0.52, 10.5 * max(1, scale)))
     }
 
     var body: some View {
@@ -196,13 +223,13 @@ struct SpineView: View {
                 finish
                 if scan == nil {
                     VStack(spacing: 4) {
-                        if album.hasArtwork && media != .vinyl {
+                        if album.hasArtwork && media != .vinyl && size.width >= 10 {
                             ArtworkView(album: album, pointSize: size.width, cornerRadius: 0)
                                 .frame(width: size.width - 4, height: size.width - 4)
                                 .padding(.top, 2)
                         }
                         Text(spineText)
-                            .font(letteringFont ?? .system(size: min(size.width * 0.52, 10.5), weight: .semibold,
+                            .font(letteringFont ?? .system(size: min(size.width * 0.52, 10.5 * max(1, scale)), weight: .semibold,
                                                            design: theme == .realistic ? .serif : .default))
                             .foregroundStyle(ink.color.opacity(0.9))
                             .lineLimit(1)
@@ -247,7 +274,7 @@ struct SpineView: View {
     }
 
     private var textLength: CGFloat {
-        size.height - (album.hasArtwork && media != .vinyl ? size.width + 6 : 8)
+        size.height - (album.hasArtwork && media != .vinyl && size.width >= 10 ? size.width + 6 : 8)
     }
 
     /// What the spine is made of: a jewel case's clear hinge edge, printed board, or a
@@ -276,6 +303,39 @@ struct SpineView: View {
     }
 }
 
+/// Smaller / slider / larger, floating in the corner of the spines view.
+struct SpineSizeControl: View {
+    @Binding var scale: Double
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.themeAccent) private var themeAccent
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button { scale = SpineMetrics.clampScale(scale - SpineMetrics.scaleStep) } label: {
+                Image(systemName: "textformat.size.smaller")
+            }
+            .buttonStyle(IconButtonStyle(size: 24))
+            .help("Smaller spines (⌘−)")
+            .accessibilityLabel("Smaller spines")
+            Slider(value: $scale, in: SpineMetrics.scaleRange)
+                .controlSize(.mini)
+                .tint(Palette.accent(scheme, themeAccent))
+                .frame(width: 110)
+                .accessibilityLabel("Spine size")
+                .accessibilityValue("\(Int((scale * 100).rounded())) percent")
+            Button { scale = SpineMetrics.clampScale(scale + SpineMetrics.scaleStep) } label: {
+                Image(systemName: "textformat.size.larger")
+            }
+            .buttonStyle(IconButtonStyle(size: 24))
+            .help("Larger spines (⌘+). ⌘0 resets; you can also pinch.")
+            .accessibilityLabel("Larger spines")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Palette.hairline(scheme)))
+    }
+}
 
 /// A scanned spine filling the spine. Scans are usually upright; one scanned lying down
 /// (wider than tall) is turned to read top to bottom, as spines do.
