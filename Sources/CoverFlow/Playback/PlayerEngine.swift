@@ -235,7 +235,18 @@ final class PlayerEngine: ObservableObject {
     // MARK: Turntable
 
     @Published private(set) var isScratching = false { didSet { refreshAnalogFX() } }
-    private var scratchSession: (startTime: Double, resume: Bool, offset: Double)?
+    private struct ScratchSession {
+        let id = UUID()
+        let startTime: Double
+        let resume: Bool
+        var offset = 0.0
+        /// How far ahead of the grab the decoded music reaches (0 until it's ready).
+        var aheadSeconds = 0.0
+    }
+    private var scratchSession: ScratchSession?
+    private var scratchDecode: Task<Void, Never>?
+    /// How much music past the grab is decoded so the record can be pushed forward.
+    static let scratchLookahead = 10.0
 
     /// The hand lands on the record: the music stops following the player and follows
     /// the hand instead (see `scratch(to:)`).
@@ -243,17 +254,43 @@ final class PlayerEngine: ObservableObject {
         player.synchronize()
         guard hasTrack, tapeWind == nil, scratchSession == nil else { return }
         let resume = isPlaying
-        scratchSession = (currentTime, resume, 0)
+        let session = ScratchSession(startTime: currentTime, resume: resume)
+        scratchSession = session
+        player.setScratchFuture(nil)
         player.setScratch(ScratchControl(active: true, offsetSeconds: 0))
         isScratching = true
         if isPlaying { pause() }
+        // Decode what comes next, so the record can be pushed forwards as well as back.
+        guard let index = currentIndex, let url = audioSource(at: index)?.url else { return }
+        let start = session.startTime
+        let wanted = Int(Self.scratchLookahead * PCMDecoder.sampleRate)
+        scratchDecode?.cancel()
+        scratchDecode = Task { [weak self] in
+            let future = await Task.detached(priority: .userInitiated) { () -> ScratchFuture? in
+                guard let decoder = try? PCMDecoder(url: url, start: start) else { return nil }
+                var left: [Float] = [], right: [Float] = []
+                left.reserveCapacity(wanted); right.reserveCapacity(wanted)
+                while left.count < wanted, !Task.isCancelled, let chunk = try? await decoder.read() {
+                    let buffer = chunk.buffer
+                    guard let channels = buffer.floatChannelData else { break }
+                    let n = Int(buffer.frameLength)
+                    left.append(contentsOf: UnsafeBufferPointer(start: channels[0], count: n))
+                    right.append(contentsOf: UnsafeBufferPointer(start: channels[buffer.format.channelCount > 1 ? 1 : 0], count: n))
+                    if chunk.isLast { break }
+                }
+                return left.isEmpty ? nil : ScratchFuture(left: left, right: right)
+            }.value
+            guard let self, !Task.isCancelled, let future, self.scratchSession?.id == session.id else { return }
+            self.player.setScratchFuture(future)
+            self.scratchSession?.aheadSeconds = Double(max(0, future.count - 3)) / PCMDecoder.sampleRate
+        }
     }
 
     /// Moves the record to `offsetSeconds` from where it was grabbed (negative is back).
     func scratch(to offsetSeconds: Double) {
         guard var session = scratchSession else { return }
-        // Not before the start of the track, nor ahead of what has already played.
-        session.offset = min(0, max(-session.startTime, offsetSeconds))
+        // Not before the start of the track, nor past the music decoded ahead.
+        session.offset = min(session.aheadSeconds, max(-session.startTime, offsetSeconds))
         scratchSession = session
         player.setScratch(ScratchControl(active: true, offsetSeconds: session.offset))
     }
@@ -262,9 +299,11 @@ final class PlayerEngine: ObservableObject {
     func endScratch() {
         guard let session = scratchSession else { return }
         scratchSession = nil
+        scratchDecode?.cancel(); scratchDecode = nil
         seek(to: session.startTime + session.offset)
         if session.resume { playbackRequested = true; player.play() }
         player.setScratch(ScratchControl(active: false, offsetSeconds: 0))
+        player.setScratchFuture(nil)
         isScratching = false
     }
 

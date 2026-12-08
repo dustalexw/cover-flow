@@ -134,8 +134,8 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
 | Wow & Flutter | 10 % | 0.5–1.5 Hz wow up to 0.15 %, 5–12 Hz flutter up to 0.08 % |
 
 **Hands on.** Grab the playing record (it's out of its sleeve while the album plays) and
-turn it: the music follows your hand, backwards and forwards up to where it was, and plays
-on from wherever you let go. A playing cassette gets **Rewind** and **Fast Forward**
+turn it: the music follows your hand both ways, back through what has played and forward
+up to ten seconds past where you grabbed it, and plays on from wherever you let go. A playing cassette gets **Rewind** and **Fast Forward**
 buttons beside Play: they latch like a deck's (click again, or Play, to stop), wind at 16×
 through the whole queue and clunk in and out. The wind is synthesized fresh each time: the
 motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack

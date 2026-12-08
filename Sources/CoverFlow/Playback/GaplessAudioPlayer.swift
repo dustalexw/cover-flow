@@ -108,6 +108,11 @@ final class GaplessAudioPlayer {
         analogFX?.kernel.updateScratch(control)
     }
 
+    /// Decoded music ahead of the grab, so the record can be pushed forwards.
+    func setScratchFuture(_ audio: ScratchFuture?) {
+        analogFX?.kernel.setScratchFuture(audio)
+    }
+
     func setStemMix(_ settings: StemMixSettings) {
         for (stem, node) in stemNodes { node.volume = settings.gain(stem) }
     }

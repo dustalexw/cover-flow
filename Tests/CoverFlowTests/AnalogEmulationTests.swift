@@ -252,19 +252,60 @@ final class AnalogEmulationTests: XCTestCase {
             moving += run(dsp, seconds: 0.01).left
         }
         XCTAssertGreaterThan(rmsDB(moving[4_800...]), -15, "the record sounds while it moves")
-        XCTAssertGreaterThan(dsp.scratchRead, 0.45 * fs)
-        XCTAssertLessThan(dsp.scratchRead, 0.51 * fs)
+        XCTAssertLessThan(dsp.scratchPosition, -0.45 * fs)
+        XCTAssertGreaterThan(dsp.scratchPosition, -0.51 * fs)
+
+        // Without music decoded ahead it can't be pushed past the grab.
+        dsp.setScratch(ScratchControl(active: true, offsetSeconds: 1))
+        _ = run(dsp, seconds: 0.5)
+        XCTAssertLessThanOrEqual(dsp.scratchPosition, 0.01)
 
         // It can't go further back than the music it has heard.
         dsp.setScratch(ScratchControl(active: true, offsetSeconds: -600))
         _ = run(dsp, seconds: 1)
-        XCTAssertLessThanOrEqual(dsp.scratchRead, 2 * fs)
+        XCTAssertGreaterThanOrEqual(dsp.scratchPosition, -2 * fs)
 
         // Letting go hands the output back to the player.
         dsp.setScratch(ScratchControl(active: false, offsetSeconds: 0))
         let live = run(dsp, seconds: 0.5) { Float(sin(2 * Double.pi * 440 * Double($0) / fs)) * 0.5 }
         XCTAssertFalse(dsp.scratchActive)
         XCTAssertGreaterThan(rmsDB(live.left[4_800...]), -12)
+    }
+
+    func testScratchingPushesForwardIntoTheMusicAhead() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters())
+        let fs = dsp.sampleRate
+        _ = run(dsp, seconds: 1) { Float(sin(2 * Double.pi * 440 * Double($0) / fs)) * 0.5 }
+        // What comes next in the track, decoded when the record is grabbed.
+        let ahead = (0..<Int(2 * fs)).map { Float(sin(2 * Double.pi * 660 * Double($0) / fs)) * 0.5 }
+        dsp.setScratch(ScratchControl(active: true, offsetSeconds: 0))
+        dsp.scratchFuture = ScratchFuture(left: ahead, right: ahead)
+        _ = run(dsp, seconds: 0.2)
+
+        // Push it forwards half a second over half a second: the music ahead plays at speed 1.
+        var moving: [Float] = []
+        for step in 1...50 {
+            dsp.setScratch(ScratchControl(active: true, offsetSeconds: 0.5 * Double(step) / 50))
+            moving += run(dsp, seconds: 0.01).left
+        }
+        XCTAssertGreaterThan(rmsDB(moving[4_800...]), -15, "the record sounds while pushed forwards")
+        XCTAssertGreaterThan(dsp.scratchPosition, 0.45 * fs)
+        XCTAssertLessThan(dsp.scratchPosition, 0.51 * fs)
+
+        // And back again past the grab, into what had already played.
+        for step in 1...50 {
+            dsp.setScratch(ScratchControl(active: true, offsetSeconds: 0.5 - 0.8 * Double(step) / 50))
+            _ = run(dsp, seconds: 0.01)
+        }
+        XCTAssertLessThan(dsp.scratchPosition, -0.25 * fs)
+
+        // Never further ahead than what was decoded.
+        dsp.setScratch(ScratchControl(active: true, offsetSeconds: 60))
+        _ = run(dsp, seconds: 1)
+        XCTAssertLessThanOrEqual(dsp.scratchPosition, 2 * fs)
+        dsp.setScratch(ScratchControl(active: false, offsetSeconds: 0))
+        XCTAssertFalse(dsp.scratchActive)
     }
 
     func testWindingSoundsAndClunks() {

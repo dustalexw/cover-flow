@@ -243,6 +243,25 @@ struct AnalogFXParameters: Equatable, Sendable {
 
 // MARK: - DSP
 
+/// Decoded music just after where the record was grabbed. Made on the main side; the
+/// audio thread only reads it.
+final class ScratchFuture: @unchecked Sendable {
+    let left: UnsafeMutablePointer<Float>
+    let right: UnsafeMutablePointer<Float>
+    let count: Int
+
+    init(left: [Float], right: [Float]) {
+        count = min(left.count, right.count)
+        self.left = .allocate(capacity: max(1, count))
+        self.right = .allocate(capacity: max(1, count))
+        let n = count
+        left.withUnsafeBufferPointer { if let from = $0.baseAddress, n > 0 { self.left.initialize(from: from, count: n) } }
+        right.withUnsafeBufferPointer { if let from = $0.baseAddress, n > 0 { self.right.initialize(from: from, count: n) } }
+    }
+
+    deinit { left.deallocate(); right.deallocate() }
+}
+
 /// Where the hand holds the record (see AnalogDSP.setScratch).
 struct ScratchControl: Equatable, Sendable {
     var active = false
@@ -354,9 +373,14 @@ final class AnalogDSP {
     private var historyL: UnsafeMutablePointer<Float>, historyR: UnsafeMutablePointer<Float>
     private var historyWrite = 0, historyCount = 0
     private(set) var scratchActive = false
-    /// Frames behind the newest sample: where the hand wants the needle, and where it is.
-    private var scratchTarget = 1.0
-    private(set) var scratchRead = 1.0
+    /// Frames from where the record was grabbed (negative is back): where the hand
+    /// wants it, and where it is.
+    private var scratchTarget = 0.0
+    private(set) var scratchPosition = 0.0
+    /// The newest history sample when the record was grabbed (history stops while held).
+    private var scratchGrab = 0
+    /// Music just ahead of the grab, so the record can be pushed forward as well.
+    var scratchFuture: ScratchFuture?
     private var scratchGain: Float = 0, scratchFadeStep: Float = 0
     private var scratchFollow = 0.0
     private var scratchDC: (Float, Float, Float, Float) = (0, 0, 0, 0)
@@ -473,12 +497,29 @@ final class AnalogDSP {
     /// past the newest music or further back than the history holds.
     func setScratch(_ control: ScratchControl) {
         if control.active && !scratchActive {
-            scratchRead = 1; scratchDC = (0, 0, 0, 0)
+            scratchPosition = 0; scratchDC = (0, 0, 0, 0)
+            scratchGrab = (historyWrite - 1) & historyMask
         }
         scratchActive = control.active
         guard control.active else { return }
-        let behind = -control.offsetSeconds * sampleRate
-        scratchTarget = min(max(1, behind.isFinite ? behind : 1), Double(max(1, historyCount - 4)))
+        let wanted = control.offsetSeconds * sampleRate
+        let back = -Double(max(0, historyCount - 4))
+        let ahead = Double(max(0, (scratchFuture?.count ?? 0) - 3))
+        scratchTarget = min(max(back, wanted.isFinite ? wanted : 0), ahead)
+    }
+
+    /// One sample `i` frames from the grab: the past from history, the future (when
+    /// decoded) beyond it.
+    @inline(__always) private func scratchSample(_ i: Int) -> (Float, Float) {
+        if i <= 0 {
+            let index = (scratchGrab + i) & historyMask
+            return (historyL[index], historyR[index])
+        }
+        if let future = scratchFuture, future.count > 0 {
+            let j = min(i - 1, future.count - 1)
+            return (future.left[j], future.right[j])
+        }
+        return (historyL[scratchGrab], historyR[scratchGrab])
     }
 
     /// Wow and flutter as pitch deviations at full wear: wow 0.05–0.15 %, flutter 0.02–0.08 %.
@@ -581,10 +622,13 @@ final class AnalogDSP {
             }
             if scratchActive || scratchGain > 0 {
                 scratchGain = scratchActive ? min(1, scratchGain + scratchFadeStep) : max(0, scratchGain - scratchFadeStep)
-                if scratchActive { scratchRead += (scratchTarget - scratchRead) * scratchFollow }
-                let newest = (historyWrite - 1) & historyMask
-                let hl = Self.hermite(historyL, newest, scratchRead, historyMask)
-                let hr = Self.hermite(historyR, newest, scratchRead, historyMask)
+                if scratchActive { scratchPosition += (scratchTarget - scratchPosition) * scratchFollow }
+                // 4-point Hermite, reading forwards from the grab.
+                let base = Int(scratchPosition.rounded(.down))
+                let frac = Float(scratchPosition - Double(base))
+                let (am, bm) = scratchSample(base - 1), (a0, b0) = scratchSample(base)
+                let (a1, b1) = scratchSample(base + 1), (a2, b2) = scratchSample(base + 2)
+                let hl = Self.hermite(am, a0, a1, a2, frac), hr = Self.hermite(bm, b0, b1, b2, frac)
                 // A held record sits on one sample; block the DC so letting go never thumps.
                 let yl = hl - scratchDC.0 + 0.9995 * scratchDC.2, yr = hr - scratchDC.1 + 0.9995 * scratchDC.3
                 scratchDC = (hl, hr, yl, yr)
@@ -706,6 +750,13 @@ final class AnalogDSP {
         }
     }
 
+    @inline(__always) private static func hermite(_ xm1: Float, _ x0: Float, _ x1: Float, _ x2: Float, _ frac: Float) -> Float {
+        let c1 = 0.5 * (x1 - xm1)
+        let c2 = xm1 - 2.5 * x0 + 2 * x1 - 0.5 * x2
+        let c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1)
+        return ((c3 * frac + c2) * frac + c1) * frac + x0
+    }
+
     /// 4-point Hermite read `offset` samples behind the write position.
     @inline(__always) private static func hermite(_ buffer: UnsafeMutablePointer<Float>, _ write: Int, _ offset: Double, _ mask: Int) -> Float {
         let whole = Int(offset)
@@ -726,6 +777,7 @@ final class AnalogFXKernel: @unchecked Sendable {
     let dsp = AnalogDSP()
     private let pending = OSAllocatedUnfairLock<AnalogFXParameters?>(initialState: nil)
     private let scratch = OSAllocatedUnfairLock(initialState: ScratchControl())
+    private let future = OSAllocatedUnfairLock<ScratchFuture?>(initialState: nil)
     fileprivate var inputList: UnsafeMutablePointer<AudioBufferList>?
     fileprivate var inputBuffer: AVAudioPCMBuffer?
     fileprivate var capacity: AVAudioFrameCount = 0
@@ -738,6 +790,10 @@ final class AnalogFXKernel: @unchecked Sendable {
         scratch.withLock { $0 = control }
     }
 
+    func setScratchFuture(_ audio: ScratchFuture?) {
+        future.withLock { $0 = audio }
+    }
+
     /// Render thread: picks up new parameters if the lock is free right now.
     @inline(__always) fileprivate func takePending() {
         if let next = pending.withLockIfAvailable({ value -> AnalogFXParameters? in
@@ -746,6 +802,7 @@ final class AnalogFXKernel: @unchecked Sendable {
         }) ?? nil {
             dsp.apply(next)
         }
+        if let audio = future.withLockIfAvailable({ $0 }), audio !== dsp.scratchFuture { dsp.scratchFuture = audio }
         if let control = scratch.withLockIfAvailable({ $0 }) { dsp.setScratch(control) }
     }
 }
