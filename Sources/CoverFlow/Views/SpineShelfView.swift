@@ -212,6 +212,7 @@ struct SpineView: View {
     let isBrowsed: Bool
     let onSelect: () -> Void
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var state: AppState
     @Environment(\.themeAccent) private var themeAccent
     @Environment(\.colorScheme) private var scheme
     @State private var hover = false
@@ -280,7 +281,13 @@ struct SpineView: View {
         .buttonStyle(.plain)
         .focusEffectDisabled()
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
-        .contextMenu { AlbumContextMenu(album: album) }
+        .contextMenu {
+            AlbumContextMenu(album: album)
+            if scan != nil {
+                Divider()
+                Button("Crop Spine…") { state.spineCrop = SpineCropRequest(albumID: album.id, media: media) }
+            }
+        }
         .help("\(album.title) — \(album.artist)\(album.year.map { " (\($0))" } ?? "")")
         .accessibilityLabel("\(album.title) by \(album.artist)\(isPlayingAlbum ? ", now playing" : "")")
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
@@ -359,28 +366,35 @@ struct SpineSizeControl: View {
     }
 }
 
-/// A scanned spine stretched to fill the spine, so all of it always shows and every spine
-/// on the shelf stays the same height. Scans are usually upright; one scanned lying down
-/// (wider than tall) is turned to read top to bottom, as spines do.
+/// A scanned spine in its slot. Every spine stands the same height and the whole scan
+/// always shows. A scan close to the slot's proportions is stretched to fill it; one far
+/// off them (much wider, or much longer and thinner) is stretched only so far, about a
+/// third, and the rest of the slot is filled with the scan's own edge colour, so its
+/// lettering isn't squashed out of shape. Plain scanner margins are trimmed off first.
 struct SpineScanView: View {
     let image: AlbumImage
     let size: CGSize
     @EnvironmentObject private var library: LibraryStore
-    @State private var loaded: (file: String, image: NSImage)?
+    @State private var loaded: (file: String, scan: TrimmedScan)?
 
-    private var key: String { "scan:" + image.file }
+    /// How far a scan may be stretched out of proportion, either way.
+    static let maxDistortion: CGFloat = 1.35
 
     var body: some View {
-        let shown = loaded?.file == image.file ? loaded?.image : TrimmedLogoCache.shared.cached(key)
-        Group {
-            if let shown {
+        let shown = loaded?.file == image.file ? loaded?.scan : TrimmedLogoCache.shared.cachedScan(image.file)
+        ZStack {
+            if let shown, shown.image.size.width > 0, shown.image.size.height > 0 {
                 // Read upright: a scan lying on its side is turned.
-                let lying = shown.size.width > shown.size.height
-                Image(nsImage: shown)
+                let lying = shown.image.size.width > shown.image.size.height
+                let fit = Self.fit(upright: lying ? CGSize(width: shown.image.size.height, height: shown.image.size.width)
+                                                  : shown.image.size, in: size)
+                Color(nsColor: shown.edge)
+                Image(nsImage: shown.image)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: lying ? size.height : size.width, height: lying ? size.width : size.height)
+                    .frame(width: lying ? fit.height : fit.width, height: lying ? fit.width : fit.height)
                     .rotationEffect(.degrees(lying ? 90 : 0))
+                    .frame(width: fit.width, height: fit.height)
             } else {
                 Color.clear
             }
@@ -389,12 +403,88 @@ struct SpineScanView: View {
         .clipped()
         .accessibilityHidden(true)
         .task(id: image.file) {
-            guard TrimmedLogoCache.shared.cached(key) == nil else { return }
-            let url = library.artwork.fileURL(image.file), key = key, file = image.file
+            guard TrimmedLogoCache.shared.cachedScan(image.file) == nil else { return }
+            let url = library.artwork.fileURL(image.file), file = image.file
             if let trimmed = await Task.detached(priority: .userInitiated, operation: { TrimmedLogoCache.trimmedScan(url) }).value {
-                TrimmedLogoCache.shared.store(trimmed, for: key)
+                TrimmedLogoCache.shared.store(trimmed, for: file)
                 loaded = (file, trimmed)
             }
+        }
+    }
+
+    /// The size to draw an upright scan of `natural` proportions in `slot`: the slot
+    /// itself when that's within maxDistortion of the scan's shape, otherwise as close as
+    /// allowed, filling the slot's width (a scan that's too short) or height (too thin).
+    static func fit(upright natural: CGSize, in slot: CGSize) -> CGSize {
+        guard natural.width > 0, natural.height > 0, slot.width > 0, slot.height > 0 else { return slot }
+        let scan = natural.width / natural.height, target = slot.width / slot.height
+        let shown = min(max(target, scan / maxDistortion), scan * maxDistortion)
+        if shown < target { return CGSize(width: slot.height * shown, height: slot.height) }
+        if shown > target { return CGSize(width: slot.width, height: slot.width / shown) }
+        return slot
+    }
+}
+
+/// Picks the spine out of an album's saved spine image again, from its context menu in
+/// the Spines view: for scans that carry more than the spine.
+struct SpineCropRequest: Identifiable {
+    let id = UUID()
+    let albumID: UUID
+    let media: PhysicalMedia
+}
+
+struct SpineCropSheet: View {
+    let request: SpineCropRequest
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var data: Data?
+    @State private var crop: CGRect?
+    @State private var saving = false
+    @State private var message: String?
+
+    private var format: PhysicalMedia { request.media == .vinyl || request.media == .cassette ? request.media : .cd }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Crop Spine").font(Typography.albumTitle(22))
+            Text("Drag across the image to mark just the spine. What’s left out is cut off when you save.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let data {
+                SpineCropEditor(data: data, crop: $crop).frame(height: 380)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 380)
+            }
+            if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                if saving { ProgressView().controlSize(.small) }
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save Spine") { save() }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(saving || data == nil || crop == nil)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+        .task {
+            guard let file = library.album(request.albumID)?.spineImage(for: request.media)?.file else { dismiss(); return }
+            let url = library.artwork.fileURL(file)
+            data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+        }
+    }
+
+    private func save() {
+        guard let data, let crop, let strip = ArtCandidate.crop(data, to: crop) else {
+            message = "Couldn’t crop that image. Mark a larger area."
+            return
+        }
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await library.replaceSpineImage(request.albumID, format: format, with: strip)
+                dismiss()
+            } catch { message = error.localizedDescription }
         }
     }
 }

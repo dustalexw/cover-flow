@@ -102,13 +102,25 @@ struct ArtistLogoView: View {
     }
 }
 
-/// Logos with their empty transparent margins cut off, kept in memory by file name.
+/// A spine scan with its margins trimmed, and the colour along its edges (to fill the
+/// rest of a spine slot it doesn't stretch all the way into).
+final class TrimmedScan: @unchecked Sendable {
+    let image: NSImage
+    let edge: NSColor
+    init(image: NSImage, edge: NSColor) { self.image = image; self.edge = edge }
+}
+
+/// Logos with their empty transparent margins cut off, and spine scans with their plain
+/// margins cut off, kept in memory by file name.
 final class TrimmedLogoCache: @unchecked Sendable {
     static let shared = TrimmedLogoCache()
     private let cache = NSCache<NSString, NSImage>()
+    private let scans = NSCache<NSString, TrimmedScan>()
 
     func cached(_ file: String) -> NSImage? { cache.object(forKey: file as NSString) }
     func store(_ image: NSImage, for file: String) { cache.setObject(image, forKey: file as NSString) }
+    func cachedScan(_ file: String) -> TrimmedScan? { scans.object(forKey: file as NSString) }
+    func store(_ scan: TrimmedScan, for file: String) { scans.setObject(scan, forKey: file as NSString) }
 
     /// The image cropped to its visible pixels (alpha above about 3%), at most 1200
     /// pixels on its longer side.
@@ -148,7 +160,7 @@ final class TrimmedLogoCache: @unchecked Sendable {
     /// A scan with the plain margins around it cut off: rows and columns along each edge
     /// that are nearly all the scanner's background colour (taken from the corners). A
     /// spine scanned on a wide white bed would otherwise be squeezed into a sliver.
-    static func trimmedScan(_ url: URL) -> NSImage? {
+    static func trimmedScan(_ url: URL) -> TrimmedScan? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let full = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -166,18 +178,27 @@ final class TrimmedLogoCache: @unchecked Sendable {
             return true
         }
         let whole = NSImage(cgImage: full, size: NSSize(width: width, height: height))
-        guard drawn else { return whole }
+        guard drawn else { return TrimmedScan(image: whole, edge: .black) }
         // The background: the most common of the four corner colours.
         func pixel(_ x: Int, _ y: Int) -> (Int, Int, Int) {
             let i = (y * width + x) * 4
             return (Int(rgba[i]), Int(rgba[i + 1]), Int(rgba[i + 2]))
+        }
+        /// The average colour along the edges of the box from (x0, y0) to (x1, y1).
+        func edgeColour(_ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int) -> NSColor {
+            var r = 0, g = 0, b = 0, n = 0
+            func add(_ x: Int, _ y: Int) { let p = pixel(x, y); r += p.0; g += p.1; b += p.2; n += 1 }
+            for x in x0...x1 { add(x, y0); add(x, y1) }
+            for y in y0...y1 { add(x0, y); add(x1, y) }
+            let d = CGFloat(max(1, n)) * 255
+            return NSColor(srgbRed: CGFloat(r) / d, green: CGFloat(g) / d, blue: CGFloat(b) / d, alpha: 1)
         }
         let corners = [pixel(0, 0), pixel(width - 1, 0), pixel(0, height - 1), pixel(width - 1, height - 1)]
         func close(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Bool {
             abs(a.0 - b.0) <= 38 && abs(a.1 - b.1) <= 38 && abs(a.2 - b.2) <= 38
         }
         guard let paper = corners.max(by: { a, b in corners.filter { close($0, a) }.count < corners.filter { close($0, b) }.count }),
-              corners.filter({ close($0, paper) }).count >= 2 else { return whole }
+              corners.filter({ close($0, paper) }).count >= 2 else { return TrimmedScan(image: whole, edge: edgeColour(0, 0, width - 1, height - 1)) }
         // A line is margin while fewer than 3% of its pixels differ from the background.
         func columnIsMargin(_ x: Int, _ y0: Int, _ y1: Int) -> Bool {
             var differ = 0
@@ -197,8 +218,9 @@ final class TrimmedLogoCache: @unchecked Sendable {
         let crop = CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
         // Keep the scan as it is if trimming would leave almost nothing (a blank image).
         guard crop.width >= 4, crop.height >= 4, crop.width * crop.height >= CGFloat(width * height) * 0.02,
-              let image = full.cropping(to: crop) else { return whole }
-        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+              let image = full.cropping(to: crop) else { return TrimmedScan(image: whole, edge: edgeColour(0, 0, width - 1, height - 1)) }
+        return TrimmedScan(image: NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)),
+                           edge: edgeColour(left, top, right, bottom))
     }
 }
 
@@ -503,6 +525,10 @@ struct LogoPickerSheets: ViewModifier {
             .sheet(item: Binding(get: { active ? state.albumLogoAlbum : nil },
                                  set: { state.albumLogoAlbum = $0 })) { ref in
                 AlbumLogoPicker(albumID: ref.id).environmentObject(library)
+            }
+            .sheet(item: Binding(get: { active ? state.spineCrop : nil },
+                                 set: { state.spineCrop = $0 })) { request in
+                SpineCropSheet(request: request).environmentObject(library)
             }
             .sheet(item: Binding(get: { active ? state.autoArtwork : nil },
                                  set: { state.autoArtwork = $0 })) { request in

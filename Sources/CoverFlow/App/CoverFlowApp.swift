@@ -30,6 +30,8 @@ final class AppState: ObservableObject {
     @Published var albumLogoAlbum: IDRef?
     /// Albums Find Artwork Automatically is being set up for.
     @Published var autoArtwork: AutoArtworkRequest?
+    /// The saved spine being cropped again.
+    @Published var spineCrop: SpineCropRequest?
     @Published var showQueue: Bool {
         didSet { UserDefaults.standard.set(showQueue, forKey: "showQueue") }
     }

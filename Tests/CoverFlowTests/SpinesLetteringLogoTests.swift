@@ -55,6 +55,21 @@ final class SpinesLetteringLogoTests: XCTestCase {
         XCTAssertLessThan(strip.colorAt(x: 10, y: 50)?.greenComponent ?? 1, 0.2)
     }
 
+    func testSpineScansAreStretchedOnlySoFar() {
+        let slot = CGSize(width: 17, height: 204)
+        // Close to a CD spine's shape: fills the slot.
+        XCTAssertEqual(SpineScanView.fit(upright: CGSize(width: 100, height: 1100), in: slot), slot)
+        // Much wider (a spine with part of the back): full width, shorter, edge colour above and below.
+        let wide = SpineScanView.fit(upright: CGSize(width: 100, height: 400), in: slot)
+        XCTAssertEqual(wide.width, 17)
+        XCTAssertEqual(wide.height, 17 / (0.25 / SpineScanView.maxDistortion), accuracy: 0.01)
+        XCTAssertLessThan(wide.height, 204)
+        // Much longer and thinner: full height, narrower.
+        let thin = SpineScanView.fit(upright: CGSize(width: 10, height: 1000), in: slot)
+        XCTAssertEqual(thin.height, 204)
+        XCTAssertLessThan(thin.width, 17)
+    }
+
     func testSpinesAreKeptPerMediaAndOlderLibrariesStillRead() throws {
         var album = Album(id: UUID(), groupKey: "k", title: "T", artist: "A", year: nil, genre: nil, trackIDs: [],
                           artworkFile: nil, artworkPixelWidth: nil, artworkPixelHeight: nil, artworkVersion: 0,
