@@ -11,22 +11,9 @@ struct AlbumViewScreen: View {
     @Environment(\.colorScheme) private var scheme
     @State private var controlsVisible = true
     @State private var lastActivity = Date()
-    @State private var responsiveColors: AlbumViewThemeColors?
     @FocusState private var focused: Bool
 
     private var immersive: Bool { controller.preset == .immersive }
-    private var theme: AlbumViewTheme { controller.theme }
-    /// nil for Standard (and for Responsive until the cover's colors are ready).
-    private var themeColors: AlbumViewThemeColors? {
-        theme == .responsive ? responsiveColors : AlbumViewThemeColors.fixed(theme)
-    }
-    /// The album shown as a record, CD or tape on a shelf (collection themes).
-    private var shelvedAlbum: Album? {
-        guard theme.showsPhysicalMedia, player.hasTrack else { return nil }
-        return player.currentAlbum
-    }
-    /// A record held by hand or a winding tape stays out of its sleeve or case, as in Cover Flow.
-    private var mediaOut: Bool { player.isPlaying || player.isScratching || player.tapeWind != nil }
     private var autoHide: Bool { (controller.focusMode || immersive) && player.hasTrack }
 
     var body: some View {
@@ -36,18 +23,11 @@ struct AlbumViewScreen: View {
             let short = h < 520
             let controlsHeight: CGFloat = immersive ? min(118, h * 0.12) : (narrow || short ? 104 : 150)
             let topInset: CGFloat = immersive ? max(24, h * 0.025) : 38
-            // Room for the front of the shelf between the album and the titles.
-            let shelfGap: CGFloat = shelvedAlbum != nil ? min(44, max(14, h * 0.045)) : 0
             let artMax = CGSize(width: w - (narrow ? 28 : 56),
-                                height: max(80, h - topInset - controlsHeight - shelfGap - (immersive ? 18 : 22)))
+                                height: max(80, h - topInset - controlsHeight - (immersive ? 18 : 22)))
             ZStack {
-                if let colors = themeColors {
-                    AlbumViewThemeBackground(theme: theme, colors: colors, floorY: topInset + artMax.height)
-                } else {
-                    TintBackground(tintHex: player.currentAlbum?.tintHex)
-                }
-                if immersive, controller.immersiveScenes, theme.allowsImmersiveScene,
-                   let album = player.currentAlbum, album.hasArtwork {
+                TintBackground(tintHex: player.currentAlbum?.tintHex)
+                if immersive, controller.immersiveScenes, let album = player.currentAlbum, album.hasArtwork {
                     let aspect = album.artworkAspect
                     let coverWidth = min(artMax.width, artMax.height * aspect)
                     let coverHeight = coverWidth / aspect
@@ -59,37 +39,19 @@ struct AlbumViewScreen: View {
                     // Lets the window be dragged by its background without fighting the controls.
                     WindowDragArea(onDoubleClick: nil)
                 }
-                if let album = shelvedAlbum {
-                    AnalogLookReader { look in
-                        let media = look.media(for: album)
-                        let size = AlbumViewMediaStage.fittedSize(media, in: artMax, theme: theme)
-                        let half = size * (1 + AlbumViewMediaStage.overhang(media)) / 2
-                        AlbumShelfSpines(currentID: album.id, theme: theme, media: media, height: size,
-                                         floorY: topInset + artMax.height, stage: (w / 2 - half)...(w / 2 + half), width: w)
-                            .equatable()
-                            .frame(width: w, height: h, alignment: .topLeading)
-                            .opacity(controlsVisible || !immersive ? 1 : 0.5)
-                    }
-                }
 
                 VStack(spacing: 0) {
                     Spacer(minLength: topInset)
                     ZStack {
-                        if let album = shelvedAlbum {
-                            // No drag area over the stage: the record and tape are handled directly.
-                            AlbumViewMediaStage(album: album, theme: theme, maxSize: artMax, out: mediaOut,
-                                                spinning: player.isPlaying)
-                        } else {
-                            HeroArtwork(album: player.currentAlbum, maxSize: artMax, hasTrack: player.hasTrack)
-                        }
-                        if player.hasTrack, shelvedAlbum == nil {
+                        HeroArtwork(album: player.currentAlbum, maxSize: artMax, hasTrack: player.hasTrack)
+                        if player.hasTrack {
                             WindowDragArea(onDoubleClick: { if immersive { controller.exitImmersive() } else { controller.apply(.immersive) } })
                                 .frame(maxWidth: artMax.width, maxHeight: artMax.height)
                                 .accessibilityHidden(true)
                         }
                     }
                     .frame(height: artMax.height)
-                    Spacer(minLength: 6 + shelfGap)
+                    Spacer(minLength: 6)
                     AlbumViewControls(compact: narrow || short, immersive: immersive)
                         .frame(height: controlsHeight)
                         .frame(maxWidth: immersive ? min(900, w * 0.7) : .infinity)
@@ -134,9 +96,7 @@ struct AlbumViewScreen: View {
                 }
             }
             .frame(width: w, height: h)
-            .foregroundStyle(themeColors.map { AnyShapeStyle($0.foreground.color) } ?? AnyShapeStyle(HierarchicalShapeStyle.primary))
-            .environment(\.themeAccent, themeColors?.themeAccent)
-            .environment(\.colorScheme, themeColors?.scheme ?? (immersive ? .dark : scheme))
+            .environment(\.colorScheme, immersive ? .dark : scheme)
         }
         .ignoresSafeArea()
         .onContinuousHover { phase in
@@ -148,14 +108,6 @@ struct AlbumViewScreen: View {
         .onKeyPress(phases: .down) { press in handleKey(press) }
         .onAppear { focused = true; poke() }
         .onChange(of: autoHide) { poke() }
-        .task(id: "\(theme.rawValue)|\(player.currentAlbum?.artworkKey ?? "none")") {
-            guard theme == .responsive, let album = player.currentAlbum else { return }
-            let palette = await library.artwork.albumDetailPalette(album)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: reduceMotion ? 0.1 : 0.8)) {
-                responsiveColors = AlbumViewThemeColors.responsive(palette)
-            }
-        }
         .task(id: autoHide) {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -168,12 +120,6 @@ struct AlbumViewScreen: View {
         .preferredColorScheme(state.colorScheme)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Album View")
-    }
-
-    private var previousTheme: AlbumViewTheme {
-        let all = AlbumViewTheme.allCases
-        let i = all.firstIndex(of: theme) ?? 0
-        return all[(i + all.count - 1) % all.count]
     }
 
     private func poke() {
@@ -208,10 +154,6 @@ struct AlbumViewScreen: View {
         case "2": controller.apply(.large); return .handled
         case "3": controller.apply(.immersive); return .handled
         case "f": controller.focusMode.toggle(); return .handled
-        case "t":
-            controller.theme = press.modifiers.contains(.shift) ? previousTheme : theme.next
-            Announcer.announce("Album View theme, \(controller.theme.title)")
-            return .handled
         default: return .ignored
         }
     }
@@ -381,7 +323,6 @@ struct AlbumViewTopBar: View {
     let narrow: Bool
     @EnvironmentObject private var controller: AlbumViewController
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.themeAccent) private var themeAccent
 
     var body: some View {
         HStack(spacing: 6) {
@@ -403,8 +344,8 @@ struct AlbumViewTopBar: View {
                         .font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, narrow ? 7 : 9)
                         .padding(.vertical, 4)
-                        .foregroundStyle(controller.preset == p ? Palette.onAccent(scheme, themeAccent) : Color.primary.opacity(0.85))
-                        .background(Capsule().fill(controller.preset == p ? Palette.accent(scheme, themeAccent) : Color.clear))
+                        .foregroundStyle(controller.preset == p ? Palette.onAccent(scheme) : Color.primary.opacity(0.85))
+                        .background(Capsule().fill(controller.preset == p ? Palette.accent(scheme) : Color.clear))
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -421,9 +362,7 @@ struct AlbumViewTopBar: View {
                 .buttonStyle(IconButtonStyle(size: 26))
                 .help("Open Lyrics (⌘4)").accessibilityLabel("Lyrics")
 
-            AlbumViewThemeMenu()
-
-            if controller.preset == .immersive, controller.theme.allowsImmersiveScene {
+            if controller.preset == .immersive {
                 ImmersiveSceneStyleMenu()
                 Button { controller.immersiveScenes.toggle() } label: {
                     Image(systemName: controller.immersiveScenes ? "photo.artframe" : "photo")

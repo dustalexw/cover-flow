@@ -536,25 +536,23 @@ Search metadata goes to [LRCLIB](https://lrclib.net/docs) or
 [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API). Audio files
 are not uploaded. Coverage and lyric timing depend on the selected recording.
 
-## Album View themes
+## Cover Flow themes
 
-Choose a theme from the palette button in Album View, **View › Album View Theme**, or
-Settings, or press **T** in Album View to step through them (⇧T goes back).
+Choose a theme for the Cover Flow carousel from the palette button in the toolbar,
+**View › Cover Flow Theme**, or Settings, or press **T** in Cover Flow to step through
+them (⇧T goes back). Grid view keeps the standard look.
 
-- **Standard** follows the app theme with a quiet tint from the cover.
-- **Responsive** takes its background, text and control colors from the playing cover
-  and changes with every album.
+- **Standard** follows the app theme with a quiet tint from the album you're browsing.
+- **Responsive** takes its background, text and control colors from the album in the
+  centre and changes as you browse.
 - **Midnight, Paper, Ember, Ocean, Forest and Rose** are fixed color themes.
-- **Sleek, Minimal and Realistic** show the playing album as the record, CD or tape it
-  is shelved as (the toolbar's media choice, or the album's own), standing on a shelf
-  among the spines of its neighbors, alphabetically by artist. Sleek is a glossy black
-  shelf with a reflection, Minimal is flat white with no shadows or texture, and
-  Realistic is a lamp-lit walnut shelf. While the album plays the record slides out of
-  its jacket and turns, the CD spins out of its case, and the tape comes out of its
-  shell; you can scratch the record or scrub the tape there as in Cover Flow.
+- **Sleek, Minimal and Realistic** stand your records, CDs and tapes on a shelf so the
+  carousel looks like a physical collection: a glossy black shelf with a deep reflection,
+  a plain white shelf with no reflection or texture, or a lamp-lit walnut shelf against a
+  plaster wall. Side covers stand on the shelf too.
 
-Text and controls keep readable contrast in every theme. Generated immersive scenes
-appear with Standard and Responsive, since the other themes have their own background.
+Text and controls keep readable contrast in every theme, and the window switches to light
+or dark to match the theme.
 
 ## Immersive artwork scenes
 
@@ -666,7 +664,8 @@ Last.fm is optional: connecting sends track metadata and listening timestamps to
 | ⌘3 / ⌘4 / ⌘F | Music visualizer / lyrics / search music |
 | ⌘U / ⌘L | Queue / show playing album |
 | ⇧⌘A | Album View; ⌥⌘1/2/3 Compact / Large / Immersive |
-| In Album View | Space, ←/→, 1/2/3 sizes, F artwork focus, T / ⇧T next / previous theme, Esc exit Immersive / close |
+| In Album View | Space, ←/→, 1/2/3 sizes, F artwork focus, Esc exit Immersive / close |
+| In Cover Flow | T / ⇧T next / previous theme |
 
 ## Brand assets
 

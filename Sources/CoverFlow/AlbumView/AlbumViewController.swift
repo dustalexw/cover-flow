@@ -37,10 +37,6 @@ final class AlbumViewController: NSObject, ObservableObject, NSWindowDelegate {
         didSet { UserDefaults.standard.set(immersiveScenes, forKey: "albumView.immersiveScenes") }
     }
     @Published var chromeVisible = true
-    /// Standard, Responsive, a color theme, or a collection theme (View › Album View Theme).
-    @Published var theme = AlbumViewTheme(rawValue: UserDefaults.standard.string(forKey: AlbumViewTheme.defaultsKey) ?? "") ?? .standard {
-        didSet { UserDefaults.standard.set(theme.rawValue, forKey: AlbumViewTheme.defaultsKey) }
-    }
 
     private var window: NSWindow?
     private var programmaticResize = false

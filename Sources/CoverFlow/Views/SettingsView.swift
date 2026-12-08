@@ -28,6 +28,7 @@ struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var albumView: AlbumViewController
+    @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
     @EnvironmentObject private var media: MediaLibrarySettings
     @State private var confirmClear = false
     @State private var confirmOrganize = false
@@ -45,14 +46,14 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 Text("Dark lets covers stand out most. The background takes a quiet tint from the album you’re browsing.")
                     .font(.caption).foregroundStyle(.secondary)
+                CoverFlowThemePicker(theme: $coverFlowTheme)
+                Text(coverFlowTheme.summary + " Applies in Cover Flow; press T there to step through themes.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Album View") {
                 Toggle("Keep Album View above other windows", isOn: $albumView.keepOnTop)
                 Toggle("Artwork focus: hide controls when idle", isOn: $albumView.focusMode)
-                AlbumViewThemePicker(theme: $albumView.theme)
-                Text(albumView.theme.summary + " Press T in Album View to step through themes.")
-                    .font(.caption).foregroundStyle(.secondary)
                 Text("Size and position are remembered between launches. Immersive always hides controls after a few seconds; move the pointer or press any key to bring them back.")
                     .font(.caption).foregroundStyle(.secondary)
             }

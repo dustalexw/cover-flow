@@ -195,6 +195,7 @@ struct AppCommands: Commands {
     @ObservedObject var library: LibraryStore
     @ObservedObject var albumView: AlbumViewController
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
+    @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -254,8 +255,8 @@ struct AppCommands: Commands {
                 Button("Large") { albumView.apply(.large) }.keyboardShortcut("2", modifiers: [.command, .option])
                 Button("Immersive") { albumView.apply(.immersive) }.keyboardShortcut("3", modifiers: [.command, .option])
             }
-            Menu("Album View Theme") {
-                AlbumViewThemePicker(theme: $albumView.theme)
+            Menu("Cover Flow Theme") {
+                CoverFlowThemePicker(theme: $coverFlowTheme)
                     .pickerStyle(.inline)
                     .labelsHidden()
             }
