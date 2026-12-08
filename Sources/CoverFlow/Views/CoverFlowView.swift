@@ -433,13 +433,19 @@ struct CoverItem: View {
                     VinylPackage(album: album, size: size, look: look, out: mediaOut,
                                  spinning: isPlayingAlbum && isPlaying, reduceMotion: reduceMotion,
                                  scratchable: isPlayingAlbum && emphasis > 0.98)
-                        .colorMultiply(Color(white: 1 - (scheme == .dark ? 0.4 : 0.22) * shade))
-                        .background(Color.black.opacity(0.001))
-                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)
+                        .equatable()
+                        // Shade and shadow change on every frame of a scroll, so keep them off the
+                        // record and its jacket: a tint over the jacket and a shadow from a plain
+                        // square behind it are cheap to redraw; filtering the whole package isn't.
+                        .overlay(Color.black.opacity((scheme == .dark ? 0.4 : 0.22) * shade)
+                                    .frame(width: size, height: size).allowsHitTesting(false))
+                        .background(Rectangle().fill(Color.black).frame(width: size * 0.98, height: size * 0.98)
+                                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3))
                 } else if media == .cassette {
                     CassettePackage(album: album, size: size, look: look, out: mediaOut,
                                     isPlayingAlbum: isPlayingAlbum, reduceMotion: reduceMotion,
                                     scrubbable: isPlayingAlbum && emphasis > 0.98)
+                        .equatable()
                         .colorMultiply(Color(white: 1 - (scheme == .dark ? 0.4 : 0.22) * shade))
                         .background(Color.black.opacity(0.001))
                         .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)

@@ -1192,3 +1192,18 @@ extension CassetteBody: Equatable {
             && lhs.album == rhs.album
     }
 }
+
+extension VinylPackage: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.size == rhs.size && lhs.out == rhs.out && lhs.spinning == rhs.spinning && lhs.reduceMotion == rhs.reduceMotion
+            && lhs.scratchable == rhs.scratchable && lhs.look == rhs.look && lhs.album == rhs.album
+    }
+}
+
+extension CassettePackage: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.size == rhs.size && lhs.out == rhs.out && lhs.isPlayingAlbum == rhs.isPlayingAlbum
+            && lhs.reduceMotion == rhs.reduceMotion && lhs.scrubbable == rhs.scrubbable
+            && lhs.look == rhs.look && lhs.album == rhs.album
+    }
+}
