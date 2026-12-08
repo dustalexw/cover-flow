@@ -31,8 +31,16 @@ struct ImmersiveArtworkScene: View {
     /// A tiny copy of the scene that drifts slowly over it, so the surroundings feel alive.
     @State private var glow: CGImage?
     @State private var shownKey = ""
+    @State private var painting = false
+    @AppStorage(FluxSceneOutpainter.enabledKey) private var paintWithFlux = false
     private var layout: ImmersiveSceneLayout? { .make(viewport: viewport, cover: cover) }
-    private var key: String { album.artworkKey + "|" + album.panelAppearance.immersiveKey + "|" + (layout?.key ?? "none") }
+    /// FLUX paints only the Extend style, which is what it is for.
+    private var paints: Bool {
+        paintWithFlux && FluxSceneOutpainter.isSupported && album.panelAppearance.immersiveStyle == .extend
+    }
+    private var key: String {
+        album.artworkKey + "|" + album.panelAppearance.immersiveKey + "|" + (layout?.key ?? "none") + (paints ? "|flux" : "")
+    }
     var body: some View {
         ZStack {
             Color.black
@@ -51,16 +59,49 @@ struct ImmersiveArtworkScene: View {
                            startPoint: .top, endPoint: .bottom)
         }
         .frame(width: viewport.width, height: viewport.height).clipped()
+        .overlay(alignment: .bottomTrailing) {
+            if painting {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(FluxSceneOutpainter.modelsDownloaded
+                         ? "Painting scene…"
+                         : "Painting scene… first time downloads about 5 GB")
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(.black.opacity(0.35), in: Capsule())
+                .foregroundStyle(.white.opacity(0.8))
+                .padding(14)
+                .transition(.opacity)
+            }
+        }
         .allowsHitTesting(false).accessibilityHidden(true)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: shownKey)
         .task(id: key) {
+            painting = false
             guard let layout else { return }
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-            let next = await library.artwork.scenes.immersiveScene(for: album, layout: layout)
+            let scenes = library.artwork.scenes
+            if paints, let saved = await scenes.savedPaintedScene(for: album, layout: layout) {
+                guard !Task.isCancelled else { return }
+                show(saved); return
+            }
+            let next = await scenes.immersiveScene(for: album, layout: layout)
             guard !Task.isCancelled else { return }
-            image = next; shownKey = key
-            glow = next.flatMap(Self.glowImage)
+            show(next)
+            guard paints else { return }
+            // The streamed scene shows at once; the painted one replaces it when ready.
+            painting = true
+            let painted = await scenes.paintedScene(for: album, layout: layout)
+            guard !Task.isCancelled else { return }
+            painting = false
+            if let painted { show(painted) }
         }
+    }
+
+    private func show(_ next: CGImage?) {
+        image = next; shownKey = key
+        glow = next.flatMap(Self.glowImage)
     }
 
     /// The scene reduced to a handful of color blobs; upscaled, it is a soft wash of light.

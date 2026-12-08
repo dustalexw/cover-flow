@@ -195,4 +195,60 @@ final class ImmersiveSceneTests: XCTestCase {
         }
         XCTAssertLessThan(largest, 30)
     }
+
+    func testFluxPlanUsesMultiplesOf32AndMapsBackOntoTheLayout() throws {
+        for layout in [ImmersiveSceneLayout(size: CGSize(width: 2160, height: 1268), cover: CGRect(x: 545, y: 25, width: 1070, height: 1070)),
+                       ImmersiveSceneLayout(size: CGSize(width: 1280, height: 1320), cover: CGRect(x: 100, y: 300, width: 1080, height: 720)),
+                       ImmersiveSceneLayout(size: CGSize(width: 800, height: 500), cover: CGRect(x: 0, y: 0, width: 500, height: 500))] {
+            let plan = try XCTUnwrap(FluxOutpaintPlan.make(layout: layout))
+            for value in [plan.coverWidth, plan.coverHeight, plan.left, plan.right, plan.top, plan.bottom] {
+                XCTAssertEqual(value % 32, 0)
+                XCTAssertGreaterThanOrEqual(value, 0)
+            }
+            XCTAssertLessThan(Double(plan.canvasWidth * plan.canvasHeight), FluxOutpaintPlan.targetPixels * 1.35)
+            let crop = plan.crop(for: layout)
+            // The whole layout lies inside the painted canvas…
+            XCTAssertGreaterThanOrEqual(crop.minX, -0.01); XCTAssertGreaterThanOrEqual(crop.minY, -0.01)
+            XCTAssertLessThanOrEqual(crop.maxX, Double(plan.canvasWidth) + 0.01)
+            XCTAssertLessThanOrEqual(crop.maxY, Double(plan.canvasHeight) + 0.01)
+            // …and the cover lands where FLUX kept it.
+            let sx = Double(plan.coverWidth) / layout.cover.width
+            XCTAssertEqual(crop.minX + layout.cover.minX * sx, Double(plan.left), accuracy: 0.01)
+        }
+        XCTAssertNil(FluxOutpaintPlan.make(layout: ImmersiveSceneLayout(size: CGSize(width: 400, height: 300),
+                                                                       cover: CGRect(x: 380, y: 0, width: 100, height: 100))))
+    }
+
+    func testFluxComposeRestoresTheCoverAndFillsTheLayout() throws {
+        let layout = ImmersiveSceneLayout(size: CGSize(width: 320, height: 180), cover: CGRect(x: 110, y: 20, width: 100, height: 100))
+        let plan = try XCTUnwrap(FluxOutpaintPlan.make(layout: layout))
+        var painted = ScenePixels(width: plan.canvasWidth, height: plan.canvasHeight)
+        for i in 0..<(painted.width * painted.height) {
+            painted.bytes[i * 4] = 30; painted.bytes[i * 4 + 1] = 160; painted.bytes[i * 4 + 2] = 90
+        }
+        var cover = ScenePixels(width: 100, height: 100)
+        for i in 0..<(100 * 100) { cover.bytes[i * 4] = 220; cover.bytes[i * 4 + 1] = 40; cover.bytes[i * 4 + 2] = 70 }
+        let scene = try XCTUnwrap(plan.compose(painted: try XCTUnwrap(painted.image), cover: try XCTUnwrap(cover.image), layout: layout))
+        XCTAssertEqual(scene.width, 320); XCTAssertEqual(scene.height, 180)
+        let pixels = try XCTUnwrap(ScenePixels(image: scene, width: 320, height: 180))
+        let inside = (70 * 320 + 160) * 4, far = (170 * 320 + 5) * 4
+        XCTAssertEqual(Array(pixels.bytes[inside..<inside + 3]), [220, 40, 70])
+        XCTAssertEqual(Double(pixels.bytes[far + 1]), 160, accuracy: 2)
+    }
+
+    func testSeamMatchingBlendsPaintedEdgesTowardTheCoverAndLeavesDistantPixels() throws {
+        var scene = ScenePixels(width: 400, height: 200)
+        let cover = CGRect(x: 150, y: 50, width: 100, height: 100)
+        for y in 0..<200 { for x in 0..<400 {
+            let value: UInt8 = cover.contains(CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)) ? 200 : 100
+            for c in 0..<3 { scene.bytes[(y * 400 + x) * 4 + c] = value }
+        } }
+        SceneSeams.match(&scene, cover: cover)
+        func value(_ x: Int, _ y: Int) -> Int { Int(scene.bytes[(y * 400 + x) * 4]) }
+        XCTAssertGreaterThan(value(149, 100), 190)   // just left of the cover
+        XCTAssertGreaterThan(value(250, 100), 190)   // just right
+        XCTAssertGreaterThan(value(200, 49), 190)    // just above
+        XCTAssertEqual(value(10, 100), 100)          // beyond the fade
+        XCTAssertEqual(value(200, 100), 200)         // the cover itself
+    }
 }

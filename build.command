@@ -30,6 +30,14 @@ if [ "${COVERFLOW_SKIP_SD:-0}" != "1" ]; then
     exit 1
   }
 fi
+# Optional FLUX.2 scene painter. Set COVERFLOW_SKIP_FLUX=1 to skip it. It only
+# builds with Xcode 26+ on Apple silicon; otherwise the app leaves it out.
+if [ "${COVERFLOW_SKIP_FLUX:-0}" != "1" ]; then
+  echo "Preparing the FLUX.2 scene painter (first build compiles it)…"
+  bash scripts/build-flux-helper.sh >> "$LOG" 2>&1 || {
+    echo "FLUX.2 scene painter build failed; continuing without it. Details are in build.log."
+  }
+fi
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache"
 if [ "${COVERFLOW_SKIP_KARAOKE:-0}" != "1" ]; then
   echo "Preparing the offline karaoke processor…"
@@ -85,6 +93,10 @@ fi
 if [ "${COVERFLOW_SKIP_SD:-0}" != "1" ]; then
   ditto .build/vendor/stable-diffusion-model "$APP/Contents/Resources/StableDiffusion"
   rm -f "$APP/Contents/Resources/StableDiffusion/.complete"
+fi
+if [ "${COVERFLOW_SKIP_FLUX:-0}" != "1" ] && [ -f .build/vendor/flux2-helper/.complete ]; then
+  ditto .build/vendor/flux2-helper "$APP/Contents/Resources/Flux2"
+  rm -f "$APP/Contents/Resources/Flux2/.complete"
 fi
 
 # App icon

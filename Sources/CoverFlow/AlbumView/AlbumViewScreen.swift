@@ -514,9 +514,17 @@ private struct ImmersiveSceneStyleMenu: View {
     @EnvironmentObject private var controller: AlbumViewController
     private var album: Album? { player.currentAlbum }
     private var selected: SceneRefinementStyle { album?.panelAppearance.immersiveStyle ?? .extend }
+    @AppStorage(FluxSceneOutpainter.enabledKey) private var paintWithFlux = false
 
     var body: some View {
         Menu {
+            if FluxSceneOutpainter.isSupported {
+                Toggle(FluxSceneOutpainter.modelsDownloaded
+                       ? "Paint Extend Scenes with FLUX.2"
+                       : "Paint Extend Scenes with FLUX.2 (downloads about 5 GB)", isOn: $paintWithFlux)
+                    .help("Continues each cover’s scene past its edges with on-device outpainting. A scene takes one to a few minutes the first time, then it is saved.")
+                Divider()
+            }
             ForEach(SceneRefinementStyle.allCases) { style in
                 Button {
                     guard let album else { return }
@@ -534,12 +542,12 @@ private struct ImmersiveSceneStyleMenu: View {
                 .help(style.summary)
             }
         } label: {
-            Text("Scene: \(selected.label)")
+            Text("Scene: \(selected.label)" + (paintWithFlux && FluxSceneOutpainter.isSupported && selected == .extend ? " · FLUX.2" : ""))
                 .font(.system(size: 11, weight: .semibold))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .disabled(album?.hasArtwork != true || !AlbumSceneRefiner.isAvailable)
+        .disabled(album?.hasArtwork != true || !(AlbumSceneRefiner.isAvailable || FluxSceneOutpainter.isSupported))
         .help(AlbumSceneRefiner.isAvailable
               ? "Choose an immersive scene style for this album. First preparation takes about 10–40 seconds, then it is saved."
               : AlbumSceneRefiner.unavailableReason)

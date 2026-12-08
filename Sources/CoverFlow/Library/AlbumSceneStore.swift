@@ -161,9 +161,69 @@ actor AlbumSceneStore {
         for old in files where old.lastPathComponent.hasPrefix(album.id.uuidString + "-")
             && old.lastPathComponent.contains("-immersive-") && old.lastPathComponent != destination.lastPathComponent {
             let name = old.lastPathComponent
+            // Painted scenes are kept until the artwork changes; paintedScene prunes their layouts.
+            if name.contains("-immersive-flux") {
+                if !name.hasPrefix(album.artworkKey + "-") { try? FileManager.default.removeItem(at: old) }
+                continue
+            }
             if !name.hasPrefix(album.artworkKey + "-") || !name.contains("-immersive-v4-") || name.contains(styleMarker) {
                 try? FileManager.default.removeItem(at: old)
             }
+        }
+        return image
+    }
+
+    static func paintedKey(for album: Album, layout: ImmersiveSceneLayout) -> String {
+        "\(album.artworkKey)-immersive-flux1-\(layout.key)"
+    }
+
+    /// A saved FLUX-painted scene for this layout, without painting one.
+    func savedPaintedScene(for album: Album, layout: ImmersiveSceneLayout) -> CGImage? {
+        let key = Self.paintedKey(for: album, layout: layout)
+        if let image = images[key] { remember(image, key: key); return image }
+        let file = directory.appendingPathComponent(key + ".png")
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        remember(image, key: key)
+        return image
+    }
+
+    /// The immersive scene painted by FLUX.2 outpainting, which takes one to a few
+    /// minutes the first time and is then saved. Painting continues even if the
+    /// caller stops waiting, so a scene being painted is still saved; only a newer
+    /// request replaces one that hasn't started yet. Nil when FLUX isn't available.
+    func paintedScene(for album: Album, layout: ImmersiveSceneLayout) async -> CGImage? {
+        guard FluxSceneOutpainter.isSupported, let file = album.artworkFile else { return nil }
+        if let saved = savedPaintedScene(for: album, layout: layout) { return saved }
+        let key = Self.paintedKey(for: album, layout: layout)
+        if let work = pending[key], case .refined(let image) = await work.value { return image }
+        let sourceURL = artworkDirectory.appendingPathComponent(file)
+        let work = Task.detached(priority: .utility) { () -> SceneRefinementOutcome in
+            guard let cover = Self.thumbnail(sourceURL, maxPixelSize: 1600),
+                  let raster = ScenePixels(image: cover, width: 64, height: 64) else { return .failed("The cover couldn’t be read.") }
+            let colors = SceneColorWords.describe(raster, cover: CGRect(x: 0, y: 0, width: 64, height: 64))
+            let prompt = FluxSceneOutpainter.prompt(for: album, colors: colors)
+            guard let image = await FluxSceneOutpainter.shared.paint(cover: cover, layout: layout,
+                                                                      prompt: prompt, seed: key.stableHash) else {
+                return .failed("FLUX.2 couldn’t paint the scene.")
+            }
+            return .refined(image)
+        }
+        pending[key] = work
+        let outcome = await work.value
+        pending[key] = nil
+        guard case .refined(let image) = outcome else { return nil }
+        remember(image, key: key)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(key + ".png")
+        if let writer = CGImageDestinationCreateWithURL(destination as CFURL, UTType.png.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
+        }
+        // Keep one painted layout per album.
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for old in files where old.lastPathComponent.hasPrefix(album.id.uuidString + "-")
+            && old.lastPathComponent.contains("-immersive-flux") && old.lastPathComponent != destination.lastPathComponent {
+            try? FileManager.default.removeItem(at: old)
         }
         return image
     }
