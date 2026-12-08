@@ -213,7 +213,9 @@ struct CoverFlowView: View {
 
     private func artworkStage(size: CGFloat, unit: CGFloat, look: AnalogLook) -> some View {
         CoverFlowStage(position: flow.position, albums: albums, coverSize: size,
-                       playingAlbumID: player.currentAlbumID, isPlaying: player.isPlaying,
+                       playingAlbumID: player.currentAlbumID,
+                       // A record held by hand or a winding tape stays out of its sleeve or case.
+                       isPlaying: player.isPlaying || player.isScratching || player.tapeWind != nil,
                        reduceMotion: reduceMotion, flippedAlbumID: flippedAlbumID, turnStyle: turnStyle, look: look) { index in
             handleTap(index)
         }
@@ -442,7 +444,8 @@ struct CoverItem: View {
             ZStack {
                 if media == .vinyl {
                     VinylPackage(album: album, size: size, look: look, out: mediaOut,
-                                 spinning: isPlayingAlbum && isPlaying, reduceMotion: reduceMotion)
+                                 spinning: isPlayingAlbum && isPlaying, reduceMotion: reduceMotion,
+                                 scratchable: isPlayingAlbum && emphasis > 0.98)
                         .colorMultiply(Color(white: 1 - (scheme == .dark ? 0.4 : 0.22) * shade))
                         .background(Color.black.opacity(0.001))
                         .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)
@@ -488,6 +491,7 @@ struct AlbumCaption: View {
     var onFlip: (() -> Void)? = nil
     var turnStyle: CoverTurnStyle = .flipWithDiscs
     var media: PhysicalMedia = .cd
+    @State private var formatArt: FormatArtworkRequest?
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var state: AppState
@@ -555,6 +559,9 @@ struct AlbumCaption: View {
                         }
                         .buttonStyle(PillButtonStyle(prominent: true))
                         .help(isCurrent ? "Pause or resume this album" : "Play this album from the start")
+                        if media == .cassette && isCurrent {
+                            TapeTransportButtons()
+                        }
                         Button(action: onTracks) {
                             Label("Tracks", systemImage: "list.bullet")
                         }
@@ -576,6 +583,7 @@ struct AlbumCaption: View {
                             .help(flipHelp(album))
                             .contextMenu {
                                 AlbumMediaPicker(albumID: album.id)
+                                FormatArtworkMenu(album: album, request: $formatArt)
                                 Divider()
                                 Picker("When Turning a Cover Over", selection: $turnStyleSetting) {
                                     ForEach(CoverTurnStyle.allCases) { Text($0.label).tag($0) }
@@ -615,6 +623,9 @@ struct AlbumCaption: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, compact ? 32 : 24)
         .animation(nil, value: album?.id)
+        .sheet(item: $formatArt) { request in
+            FormatArtworkView(request: request).environmentObject(library)
+        }
     }
 
     private func meta(_ album: Album) -> String {

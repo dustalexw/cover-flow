@@ -231,6 +231,116 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertEqual(TapeReels.angles(seconds: 10, total: 0).feed, 0)
     }
 
+    // MARK: Scratching and the tape transport
+
+    func testScratchingPlaysThePastAtTheHandsSpeed() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters())
+        let fs = dsp.sampleRate
+        let tone = run(dsp, seconds: 2) { Float(sin(2 * Double.pi * 440 * Double($0) / fs)) * 0.5 }
+        XCTAssertGreaterThan(rmsDB(tone.left[48_000...]), -12)
+
+        // Grab and hold: the music stops (no stuck DC either).
+        dsp.setScratch(ScratchControl(active: true, offsetSeconds: 0))
+        let held = run(dsp, seconds: 0.5)
+        XCTAssertLessThan(rmsDB(held.left[12_000...]), -45)
+
+        // Pull it back half a second over half a second: the tone plays backwards at speed 1.
+        var moving: [Float] = []
+        for step in 1...50 {
+            dsp.setScratch(ScratchControl(active: true, offsetSeconds: -0.5 * Double(step) / 50))
+            moving += run(dsp, seconds: 0.01).left
+        }
+        XCTAssertGreaterThan(rmsDB(moving[4_800...]), -15, "the record sounds while it moves")
+        XCTAssertGreaterThan(dsp.scratchRead, 0.45 * fs)
+        XCTAssertLessThan(dsp.scratchRead, 0.51 * fs)
+
+        // It can't go further back than the music it has heard.
+        dsp.setScratch(ScratchControl(active: true, offsetSeconds: -600))
+        _ = run(dsp, seconds: 1)
+        XCTAssertLessThanOrEqual(dsp.scratchRead, 2 * fs)
+
+        // Letting go hands the output back to the player.
+        dsp.setScratch(ScratchControl(active: false, offsetSeconds: 0))
+        let live = run(dsp, seconds: 0.5) { Float(sin(2 * Double.pi * 440 * Double($0) / fs)) * 0.5 }
+        XCTAssertFalse(dsp.scratchActive)
+        XCTAssertGreaterThan(rmsDB(live.left[4_800...]), -12)
+    }
+
+    func testWindingSoundsAndClunks() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters(tapeColor: 1))
+        XCTAssertLessThan(rmsDB(run(dsp, seconds: 0.3).left[...]), -120, "silent before winding")
+        dsp.apply(AnalogFXParameters(tapeColor: 1, windSpeed: AnalogFXParameters.windSpeed))
+        let winding = run(dsp, seconds: 1.5).left
+        let clunk = winding[..<480].map { abs($0) }.max() ?? 0
+        XCTAssertGreaterThan(clunk, 0.05, "the button latches with a clunk")
+        XCTAssertGreaterThan(rmsDB(winding[48_000...]), -45, "motor and tape rush while winding")
+        dsp.apply(AnalogFXParameters(tapeColor: 1))
+        _ = run(dsp, seconds: 2)
+        XCTAssertLessThan(rmsDB(run(dsp, seconds: 0.5).left[...]), -80, "spun down")
+
+        var settings = AnalogSettings()
+        XCTAssertEqual(AnalogFXParameters.make(settings: settings, media: .cassette, playing: false, volume: 1, windSpeed: -16).windSpeed, -16)
+        settings.enabled = false
+        XCTAssertEqual(AnalogFXParameters.make(settings: settings, media: .cassette, playing: false, volume: 1, windSpeed: 16).windSpeed, 0)
+        settings.enabled = true
+        XCTAssertTrue(AnalogFXParameters.make(settings: settings, media: .vinyl, playing: false, volume: 1, scratching: true).noiseOn,
+                      "surface noise keeps going under the hand")
+    }
+
+    // MARK: Edition artwork
+
+    func testMediumFormatsMatchTheirMedia() {
+        XCTAssertTrue(PhysicalMedia.vinyl.matches(mediumFormat: "12\" Vinyl"))
+        XCTAssertTrue(PhysicalMedia.vinyl.matches(mediumFormat: "7\" Vinyl"))
+        XCTAssertTrue(PhysicalMedia.cassette.matches(mediumFormat: "Cassette"))
+        XCTAssertTrue(PhysicalMedia.cd.matches(mediumFormat: "Enhanced CD"))
+        XCTAssertTrue(PhysicalMedia.cd.matches(mediumFormat: "CD"))
+        XCTAssertFalse(PhysicalMedia.cd.matches(mediumFormat: "DVD-Video"))
+        XCTAssertFalse(PhysicalMedia.cd.matches(mediumFormat: "12\" Vinyl"))
+        XCTAssertFalse(PhysicalMedia.vinyl.matches(mediumFormat: "Digital Media"))
+    }
+
+    func testFormatEditionsKeepOnlyThatMediaWithArtMostScansFirst() throws {
+        let json = """
+        {"releases": [
+          {"id": "AAA", "date": "1979-11-30", "country": "GB", "media": [{"format": "12\\" Vinyl"}, {"format": "12\\" Vinyl"}],
+           "cover-art-archive": {"count": 2, "artwork": true, "back": true}},
+          {"id": "bbb", "date": "1985", "country": "US", "media": [{"format": "Cassette"}],
+           "cover-art-archive": {"count": 5, "artwork": true}},
+          {"id": "ccc", "date": "1980", "country": "DE", "disambiguation": "red vinyl", "media": [{"format": "12\\" Vinyl"}],
+           "cover-art-archive": {"count": 6, "artwork": true}},
+          {"id": "ddd", "media": [{"format": "12\\" Vinyl"}], "cover-art-archive": {"count": 0, "artwork": false}},
+          {"id": "eee", "media": [{"format": "CD"}], "cover-art-archive": {"count": 3, "artwork": true}}
+        ]}
+        """
+        let vinyl = try MusicLookupClient.parseFormatEditions(Data(json.utf8), format: .vinyl)
+        XCTAssertEqual(vinyl.map(\.id), ["ccc", "aaa"])
+        XCTAssertEqual(vinyl.first?.label, "1980 · DE · 12\" Vinyl · red vinyl")
+        XCTAssertEqual(try MusicLookupClient.parseFormatEditions(Data(json.utf8), format: .cassette).map(\.id), ["bbb"])
+        XCTAssertEqual(try MusicLookupClient.parseFormatEditions(Data(json.utf8), format: .cd).map(\.id), ["eee"])
+        XCTAssertThrowsError(try MusicLookupClient.parseFormatEditions(Data("nope".utf8), format: .vinyl))
+    }
+
+    func testEditionArtworkIsKeptApartFromDiscArtAndDecodesOldLibraries() throws {
+        var record = album()
+        XCTAssertNil(try JSONDecoder().decode(Album.self, from: JSONEncoder().encode(record)).formatImages)
+        record.formatImages = [AlbumImage(kind: .front, file: "v-front", disc: nil, pixelWidth: 1, pixelHeight: 1, format: .vinyl),
+                               AlbumImage(kind: .disc, file: "v-label", disc: 1, pixelWidth: 1, pixelHeight: 1, format: .vinyl),
+                               AlbumImage(kind: .disc, file: "cd-disc", disc: 1, pixelWidth: 1, pixelHeight: 1, format: .cd)]
+        let restored = try JSONDecoder().decode(Album.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(restored.formatImage(.vinyl, .front)?.file, "v-front")
+        XCTAssertEqual(restored.formatImage(.vinyl, .disc)?.file, "v-label")
+        XCTAssertNil(restored.formatImage(.cassette, .front))
+        XCTAssertNil(restored.backImage)
+        // A CD edition's disc stands in for missing disc art; vinyl labels never do.
+        XCTAssertEqual(restored.discImages.map(\.file), ["cd-disc"])
+        var own = restored
+        own.extraImages = [AlbumImage(kind: .disc, file: "own", disc: 1, pixelWidth: 1, pixelHeight: 1)]
+        XCTAssertEqual(own.discImages.map(\.file), ["own"])
+    }
+
     // MARK: Audio unit
 
     func testAudioUnitInstantiatesInProcess() {

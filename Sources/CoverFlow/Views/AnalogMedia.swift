@@ -114,8 +114,11 @@ struct TurntableClock: Equatable {
     var baseDegrees: Double = 0
     var since: Date?
     var degreesPerSecond: Double
+    /// Where a hand is holding the record, overriding the motor.
+    var held: Double?
 
     func degrees(at now: Date) -> Double {
+        if let held { return held }
         guard let since else { return baseDegrees }
         return (baseDegrees + now.timeIntervalSince(since) * degreesPerSecond).truncatingRemainder(dividingBy: 360)
     }
@@ -123,6 +126,15 @@ struct TurntableClock: Equatable {
         if running, since == nil { since = now }
         else if !running, since != nil { baseDegrees = degrees(at: now); since = nil }
     }
+    /// Hold the record at an angle, or (nil) let the motor take it on from there.
+    mutating func hold(_ degrees: Double?, at now: Date = Date()) {
+        if held != nil, degrees == nil, let last = held {
+            baseDegrees = last.truncatingRemainder(dividingBy: 360)
+            if since != nil { since = now }
+        }
+        held = degrees
+    }
+
     mutating func setSpeed(_ speed: Double, at now: Date = Date()) {
         guard speed != degreesPerSecond else { return }
         if since != nil { baseDegrees = degrees(at: now); since = now }
@@ -141,11 +153,14 @@ struct VinylPackage: View {
     let out: Bool
     let spinning: Bool
     let reduceMotion: Bool
+    /// The playing album's record can be grabbed and scratched once it's out.
+    var scratchable = false
 
     var body: some View {
         let diameter = size * 0.97
         ZStack {
-            VinylRecord(album: album, diameter: diameter, look: look, spinning: spinning && out && !reduceMotion)
+            VinylRecord(album: album, diameter: diameter, look: look, spinning: spinning && out && !reduceMotion,
+                        scratchable: scratchable && out)
                 .frame(width: diameter, height: diameter)
                 // Resting: 85 % inside the jacket; out: drawn clear like the CD.
                 .offset(x: out ? size * 0.56 : size * 0.15)
@@ -172,7 +187,13 @@ struct VinylJacket: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            ArtworkView(album: album, pointSize: size, cornerRadius: 1.5)
+            if let edition = album.formatImage(.vinyl, .front) {
+                AlbumImageView(image: edition, pointSize: size, cornerRadius: 1.5, fill: true)
+                    .frame(width: size, height: size)
+                    .clipped()
+            } else {
+                ArtworkView(album: album, pointSize: size, cornerRadius: 1.5)
+            }
             // Finish: a glossy laminate catches a broad diagonal highlight; matte board is flatter and a touch lighter.
             if finish == .gloss {
                 LinearGradient(stops: [.init(color: .white.opacity(0.26), location: 0),
@@ -260,6 +281,7 @@ struct VinylRecord: View {
     let diameter: CGFloat
     let look: AnalogLook
     let spinning: Bool
+    var scratchable = false
     @EnvironmentObject private var library: LibraryStore
     @State private var clock = TurntableClock(degreesPerSecond: VinylSpeed.rpm33.rpm * 6)
 
@@ -279,6 +301,13 @@ struct VinylRecord: View {
             .offset(y: spinning ? warp : 0)
         }
         .frame(width: diameter, height: diameter)
+        .overlay {
+            if scratchable {
+                ScratchHandle(diameter: diameter, rpm: look.speed.rpm,
+                              currentDegrees: { clock.degrees(at: Date()) },
+                              onTurn: { clock.hold($0) })
+            }
+        }
         .shadow(color: .black.opacity(0.45), radius: diameter * 0.02, y: diameter * 0.01)
         .onAppear {
             clock.setSpeed(look.speed.rpm * 6)
@@ -286,6 +315,64 @@ struct VinylRecord: View {
         }
         .onChange(of: spinning) { clock.set(running: spinning) }
         .onChange(of: look.speed) { clock.setSpeed(look.speed.rpm * 6) }
+    }
+}
+
+/// Grab the record and turn it by hand: the music follows, backwards and forwards
+/// (up to where it was), and carries on from there when you let go.
+private struct ScratchHandle: View {
+    let diameter: CGFloat
+    let rpm: Double
+    let currentDegrees: () -> Double
+    let onTurn: (Double?) -> Void
+    @EnvironmentObject private var player: PlayerEngine
+    @State private var grab: (lastAngle: Double, turned: Double, base: Double)?
+    @State private var hovering = false
+
+    var body: some View {
+        Circle()
+            .fill(Color.white.opacity(0.001))
+            .frame(width: diameter, height: diameter)
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .local)
+                .onChanged { value in
+                    let dx = value.location.x - diameter / 2, dy = value.location.y - diameter / 2
+                    // Too close to the spindle to tell which way it turns.
+                    guard Double(dx * dx + dy * dy) > Double(diameter * diameter) * 0.0025 else { return }
+                    let angle = Double(atan2(dy, dx)) * 180 / .pi
+                    if var held = grab {
+                        var delta = angle - held.lastAngle
+                        while delta > 180 { delta -= 360 }
+                        while delta < -180 { delta += 360 }
+                        held.turned += delta
+                        held.lastAngle = angle
+                        grab = held
+                        player.scratch(to: held.turned / (rpm * 6))
+                        onTurn(held.base + held.turned)
+                    } else {
+                        let base = currentDegrees()
+                        grab = (angle, 0, base)
+                        player.beginScratch()
+                        onTurn(base)
+                        NSCursor.closedHand.set()
+                    }
+                }
+                .onEnded { _ in
+                    grab = nil
+                    player.endScratch()
+                    onTurn(nil)
+                    if hovering { NSCursor.openHand.set() }
+                })
+            .onHover { inside in
+                hovering = inside
+                if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+            }
+            .onDisappear {
+                if grab != nil { player.endScratch(); grab = nil }
+                if hovering { NSCursor.pop(); hovering = false }
+            }
+            .help("Drag the record round to scratch it: back to go back, forward again to catch up. Let go to play on from there.")
+            .accessibilityHidden(true)
     }
 }
 
@@ -370,15 +457,23 @@ private struct VinylLabel: View {
     }
 
     var body: some View {
+        let edition = album.formatImage(.vinyl, .disc)
         ZStack {
             Circle().fill(Color(white: 0.9))
-            ArtworkView(album: album, pointSize: diameter, cornerRadius: 0)
-                .frame(width: diameter, height: diameter)
-                .clipShape(Circle())
-            // Darken the outer ring so the printed track list reads.
-            Circle()
-                .strokeBorder(Color.black.opacity(0.45), lineWidth: diameter * 0.13)
-            if diameter > 70 {
+            if let edition {
+                // A scan of the real label (Format Artwork), printed as it is.
+                AlbumImageView(image: edition, pointSize: diameter, cornerRadius: 0, fill: true)
+                    .frame(width: diameter, height: diameter)
+                    .clipShape(Circle())
+            } else {
+                ArtworkView(album: album, pointSize: diameter, cornerRadius: 0)
+                    .frame(width: diameter, height: diameter)
+                    .clipShape(Circle())
+                // Darken the outer ring so the printed track list reads.
+                Circle()
+                    .strokeBorder(Color.black.opacity(0.45), lineWidth: diameter * 0.13)
+            }
+            if diameter > 70 && edition == nil {
                 RingText(text: ringText, radius: diameter * 0.435, fontSize: max(3, diameter * 0.045))
                     .foregroundStyle(.white.opacity(0.85))
             }
@@ -507,6 +602,14 @@ struct CassetteCase: View {
             }
             .frame(width: width * 0.96, height: size * 0.95)
             .background(LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+            .overlay {
+                // A cassette edition's own J-card (Format Artwork) replaces the made-up one.
+                if let edition = album.formatImage(.cassette, .front) {
+                    AlbumImageView(image: edition, pointSize: size, cornerRadius: 0, fill: true)
+                        .frame(width: width * 0.96, height: size * 0.95)
+                        .clipped()
+                }
+            }
             // The J-card's spine fold along the left edge.
             HStack(spacing: 0) {
                 ZStack {
@@ -698,27 +801,39 @@ private struct CassetteLabel: View {
                 p.addRoundedRect(in: window, cornerSize: CGSize(width: 3 * mm, height: 3 * mm))
             }
             .fill(Color(red: 0.97, green: 0.95, blue: 0.9), style: FillStyle(eoFill: true))
-            // A coloured stripe below the window, as on many stock labels.
-            Rectangle().fill(tint)
-                .frame(width: label.width, height: 5 * mm)
-                .offset(x: label.minX, y: window.maxY + 2 * mm)
-            // Side letter and the writing lines on top.
-            Text(side)
-                .font(.system(size: 7 * mm, weight: .black, design: .rounded))
-                .foregroundStyle(tint)
-                .offset(x: label.minX + 2.5 * mm, y: label.minY + 1.2 * mm)
-            VStack(alignment: .leading, spacing: 0.6 * mm) {
-                Text(album.title)
-                    .font(.system(size: max(3, 3.6 * mm), weight: .semibold, design: .serif))
-                Text(album.artist)
-                    .font(.system(size: max(3, 2.8 * mm), weight: .regular))
-                    .opacity(0.7)
+            if let edition = album.formatImage(.cassette, .disc) {
+                // A photo of the edition's cassette (Format Artwork) as the label print.
+                AlbumImageView(image: edition, pointSize: label.width, cornerRadius: 0, fill: true)
+                    .frame(width: 100 * mm, height: 63.8 * mm)
+                    .clipped()
+                    .mask(Path { p in
+                        p.addRoundedRect(in: label, cornerSize: CGSize(width: 1.5 * mm, height: 1.5 * mm))
+                        p.addRoundedRect(in: window, cornerSize: CGSize(width: 3 * mm, height: 3 * mm))
+                    }.fill(style: FillStyle(eoFill: true)))
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            .foregroundStyle(Color(white: 0.12))
-            .frame(width: 68 * mm, alignment: .leading)
-            .offset(x: label.minX + 12 * mm, y: label.minY + 1.8 * mm)
+            if album.formatImage(.cassette, .disc) == nil {
+                // A coloured stripe below the window, as on many stock labels.
+                Rectangle().fill(tint)
+                    .frame(width: label.width, height: 5 * mm)
+                    .offset(x: label.minX, y: window.maxY + 2 * mm)
+                // Side letter and the writing lines on top.
+                Text(side)
+                    .font(.system(size: 7 * mm, weight: .black, design: .rounded))
+                    .foregroundStyle(tint)
+                    .offset(x: label.minX + 2.5 * mm, y: label.minY + 1.2 * mm)
+                VStack(alignment: .leading, spacing: 0.6 * mm) {
+                    Text(album.title)
+                        .font(.system(size: max(3, 3.6 * mm), weight: .semibold, design: .serif))
+                    Text(album.artist)
+                        .font(.system(size: max(3, 2.8 * mm), weight: .regular))
+                        .opacity(0.7)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .foregroundStyle(Color(white: 0.12))
+                .frame(width: 68 * mm, alignment: .leading)
+                .offset(x: label.minX + 12 * mm, y: label.minY + 1.8 * mm)
+            }
             // Window frame.
             RoundedRectangle(cornerRadius: 3 * mm)
                 .strokeBorder(Color.black.opacity(0.3), lineWidth: max(0.5, 0.4 * mm))
@@ -772,10 +887,25 @@ private struct LiveCassetteReels: View {
         return (before, max(total, before + player.duration))
     }
 
+    /// While the tape winds, the reels follow the transport through the queue.
+    private func windingSeconds(at date: Date, tracks: [Track], total: Double) -> Double? {
+        guard player.tapeWind != nil, let position = player.windQueuePosition(at: date),
+              let location = player.queueLocation(position), let id = player.queue[safe: location.index] else { return nil }
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else {
+            // Wound into another album: the side is either finished or not started.
+            let albumIDs = Set(tracks.map(\.id))
+            let firstHere = player.queue.firstIndex { albumIDs.contains($0) } ?? 0
+            return location.index < firstHere ? 0 : total
+        }
+        return tracks[..<index].reduce(0) { $0 + max(0, $1.duration) } + location.seconds
+    }
+
     var body: some View {
         let timing = albumTiming
-        TimelineView(.animation(minimumInterval: nil, paused: !anchor.running)) { context in
-            let seconds = timing.before + anchor.position(at: context.date)
+        let tracks = library.tracks(of: album)
+        TimelineView(.animation(minimumInterval: nil, paused: !anchor.running && player.tapeWind == nil)) { context in
+            let seconds = windingSeconds(at: context.date, tracks: tracks, total: timing.total)
+                ?? timing.before + anchor.position(at: context.date)
             let angles = TapeReels.angles(seconds: seconds, total: timing.total)
             CassetteReels(mm: mm, shell: shell, progress: timing.total > 0 ? seconds / timing.total : 0,
                           feedAngle: angles.feed, takeUpAngle: angles.takeUp)
@@ -943,5 +1073,32 @@ struct AnalogEmulationSettings: View {
             .contextMenu { Button("Reset to \(Int(reset * 100)) %") { value.wrappedValue = reset } }
         }
         .accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
+    }
+}
+
+// MARK: - Tape transport
+
+/// Rewind and fast forward for the playing cassette. Each latches like a deck's
+/// button: click again (or Play) to stop, and playback carries on from there.
+struct TapeTransportButtons: View {
+    @EnvironmentObject private var player: PlayerEngine
+
+    var body: some View {
+        HStack(spacing: 6) {
+            button(forward: false)
+            button(forward: true)
+        }
+    }
+
+    private func button(forward: Bool) -> some View {
+        let active = player.tapeWind.map { ($0.direction > 0) == forward } ?? false
+        let name = forward ? "Fast Forward" : "Rewind"
+        return Button { player.wind(forward: forward) } label: {
+            Image(systemName: active ? "stop.fill" : (forward ? "forward.fill" : "backward.fill"))
+                .frame(width: 18)
+        }
+        .buttonStyle(PillButtonStyle(prominent: active))
+        .help(active ? "Stop the tape" : "\(name) the tape (click again to stop)")
+        .accessibilityLabel(active ? "Stop \(name.lowercased())" : name)
     }
 }

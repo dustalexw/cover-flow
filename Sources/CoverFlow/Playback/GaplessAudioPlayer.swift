@@ -103,6 +103,11 @@ final class GaplessAudioPlayer {
         analogFX?.kernel.update(parameters)
     }
 
+    /// Hands the record to the user's hand, or back to the player.
+    func setScratch(_ control: ScratchControl) {
+        analogFX?.kernel.updateScratch(control)
+    }
+
     func setStemMix(_ settings: StemMixSettings) {
         for (stem, node) in stemNodes { node.volume = settings.gain(stem) }
     }

@@ -13,6 +13,7 @@ struct AlbumDetailView: View {
     @State private var trackToRemove: Track?
     @State private var confirmingTrackRemoval = false
     @State private var trackToEdit: IDRef?
+    @State private var formatArt: FormatArtworkRequest?
 
     var body: some View {
         Group {
@@ -26,13 +27,16 @@ struct AlbumDetailView: View {
                 .frame(width: 420, height: 200)
             }
         }
-        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
+        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil && formatArt == nil,
                                      onDismiss: { dismiss() }, onTogglePlayback: { player.togglePlayPause() }))
         .sheet(item: $state.editAlbum) { ref in
             AlbumEditView(albumID: ref.id).environmentObject(library)
         }
         .sheet(item: $trackToEdit) { ref in
             TrackEditView(trackID: ref.id).environmentObject(library)
+        }
+        .sheet(item: $formatArt) { request in
+            FormatArtworkView(request: request).environmentObject(library)
         }
         .sheet(item: $state.appearanceAlbum) { ref in
             AlbumAppearanceView(albumID: ref.id).environmentObject(library)
@@ -181,6 +185,7 @@ struct AlbumDetailView: View {
                         .disabled(library.importProgress != nil)
                 }
                 CustomArtworkMenu(album: album)
+                FormatArtworkMenu(album: album, request: $formatArt)
                 if album.hasArtwork && !album.isDemo { Button("Remove Artwork") { library.removeArtwork(album.id) } }
                 if album.hasExtraImages { Button(album.bookletPages.isEmpty ? "Remove Back & Disc Art" : "Remove Back, Disc & Booklet Art") { library.removeExtraImages(album.id) } }
                 Divider()

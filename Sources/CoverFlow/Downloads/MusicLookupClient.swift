@@ -705,3 +705,84 @@ extension MusicLookupClient {
         return items("albumcover", .front) + items("cdart", .disc)
     }
 }
+
+// MARK: - Edition artwork for vinyl, cassette and CD
+
+extension PhysicalMedia {
+    /// Whether a MusicBrainz medium format ("12\" Vinyl", "Cassette", "Enhanced CD"…) is this media.
+    func matches(mediumFormat: String) -> Bool {
+        let format = mediumFormat.lowercased()
+        switch self {
+        case .vinyl: return format.contains("vinyl")
+        case .cassette: return format.contains("cassette")
+        case .cd: return format.contains("cd") && !format.contains("dvd") && !format.contains("vcd")
+        case .auto: return false
+        }
+    }
+}
+
+extension MusicLookupClient {
+    /// The album's artwork from editions released on one media: fronts (sleeve or
+    /// J-card), backs and medium scans (record labels, tapes, discs) from up to six
+    /// Cover Art Archive releases in that format. CDs also get TheAudioDB's and
+    /// fanart.tv's cut-out disc art.
+    func formatArtCandidates(_ match: ArtworkMatch, format: PhysicalMedia, fanartKey: String? = nil) async -> [ArtCandidate] {
+        let group = match.id.uuidString.lowercased()
+        let browse = URL(string: "https://musicbrainz.org/ws/2/release?release-group=\(group)&inc=media&fmt=json&limit=100")!
+        let editions = (try? Self.parseFormatEditions(try await fetch(browse, limit: 4 * 1024 * 1024), format: format)) ?? []
+        var result = await withTaskGroup(of: (Int, [ArtCandidate]).self) { tasks in
+            for (i, edition) in editions.prefix(6).enumerated() {
+                tasks.addTask {
+                    let url = URL(string: "https://coverartarchive.org/release/\(edition.id)")!
+                    guard let data = try? await self.fetch(url, limit: 2 * 1024 * 1024, accept: "application/json") else { return (i, []) }
+                    return (i, (try? Self.parseCoverCandidates(data, note: edition.label)) ?? [])
+                }
+            }
+            var all: [(Int, [ArtCandidate])] = []
+            for await item in tasks { all.append(item) }
+            return all.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
+        }
+        result = result.filter { $0.kind != .booklet }
+        if format == .cd {
+            async let audioDB = artCandidates(match, source: .theAudioDB, fanartKey: fanartKey)
+            async let fanart = artCandidates(match, source: .fanartTV, fanartKey: fanartKey)
+            result += (await audioDB + fanart).filter { $0.kind == .disc }
+        }
+        var seen = Set<URL>()
+        return result.filter { seen.insert($0.url).inserted }
+    }
+
+    /// Releases with a medium in `format` and cover art, most scans first, labelled like
+    /// "1979 · GB · 12\" Vinyl".
+    nonisolated static func parseFormatEditions(_ data: Data, format: PhysicalMedia) throws -> [(id: String, label: String)] {
+        struct Browse: Decodable { let releases: [Release] }
+        struct Release: Decodable {
+            let id: String
+            let date: String?
+            let country: String?
+            let disambiguation: String?
+            let media: [Medium]?
+            let art: Art?
+            enum CodingKeys: String, CodingKey { case id, date, country, disambiguation, media; case art = "cover-art-archive" }
+        }
+        struct Medium: Decodable { let format: String? }
+        struct Art: Decodable { let count: Int?; let back: Bool?; let artwork: Bool? }
+        guard let browse = try? JSONDecoder().decode(Browse.self, from: data) else { throw MusicLookupError.invalidResponse }
+        let matching = browse.releases.enumerated().filter { _, release in
+            let formats = (release.media ?? []).compactMap(\.format)
+            let hasArt = release.art.map { ($0.count ?? 0) > 0 || $0.artwork == true } ?? false
+            return hasArt && formats.contains { format.matches(mediumFormat: $0) }
+        }
+        return matching
+            .sorted { a, b in
+                let ca = a.element.art?.count ?? 0, cb = b.element.art?.count ?? 0
+                return ca != cb ? ca > cb : a.offset < b.offset
+            }
+            .map { _, release in
+                let medium = (release.media ?? []).compactMap(\.format).first { format.matches(mediumFormat: $0) } ?? ""
+                let parts = [String((release.date ?? "").prefix(4)), release.country ?? "", medium, release.disambiguation ?? ""]
+                    .filter { !$0.isEmpty }
+                return (release.id.lowercased(), parts.joined(separator: " · "))
+            }
+    }
+}

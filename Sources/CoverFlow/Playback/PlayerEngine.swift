@@ -126,10 +126,146 @@ final class PlayerEngine: ObservableObject {
     /// Points the analog emulation at the playing album's media, play state and volume.
     func refreshAnalogFX() {
         let parameters = AnalogFXParameters.make(settings: analogSettings, media: currentMedia,
-                                                 playing: isPlaying, volume: isMuted ? 0 : volume)
+                                                 playing: isPlaying, volume: isMuted ? 0 : volume,
+                                                 windSpeed: tapeWind.map { $0.direction * AnalogFXParameters.windSpeed } ?? 0,
+                                                 scratching: isScratching)
         guard parameters != appliedAnalogFX else { return }
         appliedAnalogFX = parameters
         player.setAnalogFX(parameters)
+    }
+
+    // MARK: Tape transport
+
+    /// A cassette fast-forwarding (direction +1) or rewinding (−1) through the queue.
+    struct TapeWind: Equatable {
+        let direction: Double
+        let start: Date
+        /// Seconds into the whole queue when winding began.
+        let startPosition: Double
+        /// Play again where the wind stops.
+        let resume: Bool
+    }
+
+    @Published private(set) var tapeWind: TapeWind? { didSet { refreshAnalogFX() } }
+    private var windTimer: Timer?
+
+    /// Start time of each queue entry, and the whole queue's length.
+    private func queueTimeline() -> (starts: [Double], total: Double) {
+        var starts: [Double] = []
+        var total = 0.0
+        for id in queue {
+            starts.append(total)
+            total += max(0, library.track(id)?.duration ?? 0)
+        }
+        return (starts, total)
+    }
+
+    /// Where the tape is (seconds into the queue) while winding: it spins up over a
+    /// quarter of a second, then runs at 16× play speed.
+    func windQueuePosition(at date: Date = Date()) -> Double? {
+        guard let wind = tapeWind else { return nil }
+        let t = max(0, date.timeIntervalSince(wind.start))
+        let ramp = 0.25
+        let travelled = AnalogFXParameters.windSpeed * (t < ramp ? t * t / (2 * ramp) : t - ramp / 2)
+        return min(max(0, wind.startPosition + wind.direction * travelled), queueTimeline().total)
+    }
+
+    /// The queue entry and time in it for a queue position.
+    func queueLocation(_ position: Double) -> (index: Int, seconds: Double)? {
+        let timeline = queueTimeline()
+        guard !queue.isEmpty else { return nil }
+        let clamped = min(max(0, position), timeline.total)
+        let index = timeline.starts.lastIndex { $0 <= clamped } ?? 0
+        return (index, clamped - timeline.starts[index])
+    }
+
+    /// Fast forward (`forward`) or rewind; the same button again stops. Stopping plays on
+    /// from the new place if the tape was playing.
+    func wind(forward: Bool) {
+        let direction: Double = forward ? 1 : -1
+        if let wind = tapeWind {
+            let position = windQueuePosition() ?? wind.startPosition
+            if wind.direction == direction { stopWinding(); return }
+            tapeWind = TapeWind(direction: direction, start: Date(), startPosition: position, resume: wind.resume)
+            return
+        }
+        player.synchronize()
+        guard let index = currentIndex, queue.indices.contains(index) else { return }
+        if isScratching { endScratch() }
+        let resume = isPlaying
+        if isPlaying { pause() }
+        tapeWind = TapeWind(direction: direction, start: Date(), startPosition: queueTimeline().starts[index] + currentTime, resume: resume)
+        windTimer?.invalidate()
+        windTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Stop with a clunk at either end of the tape.
+                guard let self, let wind = self.tapeWind, let position = self.windQueuePosition() else { return }
+                if (wind.direction < 0 && position <= 0) || (wind.direction > 0 && position >= self.queueTimeline().total) {
+                    self.stopWinding()
+                }
+            }
+        }
+    }
+
+    /// Another action (a seek, a new track) takes over from the transport.
+    private func cancelWinding() {
+        guard tapeWind != nil else { return }
+        windTimer?.invalidate(); windTimer = nil
+        tapeWind = nil
+    }
+
+    func stopWinding() {
+        guard let wind = tapeWind else { return }
+        windTimer?.invalidate(); windTimer = nil
+        let position = windQueuePosition() ?? wind.startPosition
+        let total = queueTimeline().total
+        tapeWind = nil
+        // At the very end, park at the start of the last track's final second instead of past it.
+        guard let location = queueLocation(min(position, max(0, total - 1))) else { return }
+        if location.index == currentIndex {
+            seek(to: location.seconds)
+            if wind.resume { playbackRequested = true; player.play() }
+        } else {
+            currentIndex = location.index
+            consecutiveFailures = 0
+            loadCurrent(autoplay: wind.resume, at: location.seconds)
+        }
+    }
+
+    // MARK: Turntable
+
+    @Published private(set) var isScratching = false { didSet { refreshAnalogFX() } }
+    private var scratchSession: (startTime: Double, resume: Bool, offset: Double)?
+
+    /// The hand lands on the record: the music stops following the player and follows
+    /// the hand instead (see `scratch(to:)`).
+    func beginScratch() {
+        player.synchronize()
+        guard hasTrack, tapeWind == nil, scratchSession == nil else { return }
+        let resume = isPlaying
+        scratchSession = (currentTime, resume, 0)
+        player.setScratch(ScratchControl(active: true, offsetSeconds: 0))
+        isScratching = true
+        if isPlaying { pause() }
+    }
+
+    /// Moves the record to `offsetSeconds` from where it was grabbed (negative is back).
+    func scratch(to offsetSeconds: Double) {
+        guard var session = scratchSession else { return }
+        // Not before the start of the track, nor ahead of what has already played.
+        session.offset = min(0, max(-session.startTime, offsetSeconds))
+        scratchSession = session
+        player.setScratch(ScratchControl(active: true, offsetSeconds: session.offset))
+    }
+
+    /// The hand lets go: playback carries on from where the record was left.
+    func endScratch() {
+        guard let session = scratchSession else { return }
+        scratchSession = nil
+        seek(to: session.startTime + session.offset)
+        if session.resume { playbackRequested = true; player.play() }
+        player.setScratch(ScratchControl(active: false, offsetSeconds: 0))
+        isScratching = false
     }
 
     // MARK: Derived state
@@ -186,6 +322,12 @@ final class PlayerEngine: ObservableObject {
     }
 
     func togglePlayPause() {
+        // Play while winding: stop the tape where it is and play from there.
+        if let wind = tapeWind {
+            tapeWind = TapeWind(direction: wind.direction, start: wind.start, startPosition: wind.startPosition, resume: true)
+            stopWinding()
+            return
+        }
         player.synchronize()
         guard hasTrack else { return }
         if player.source == nil {
@@ -228,6 +370,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        cancelWinding()
         player.synchronize()
         guard hasTrack else { return }
         let target = seconds.clamped(0, max(duration, 0))
@@ -460,6 +603,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func loadCurrent(autoplay: Bool, at start: Double = 0) {
+        cancelWinding()
         if karaokeOverride?.trackID != currentTrackID { karaokeOverride = nil; karaokePlayback = .original }
         failureSkip?.cancel()
         playbackRequested = autoplay

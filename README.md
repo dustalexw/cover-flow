@@ -133,6 +133,19 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
 | Tape Hiss Level | 20 % | Type I (6–12 kHz, brightest), Type II CrO₂ or Type IV Metal |
 | Wow & Flutter | 10 % | 0.5–1.5 Hz wow up to 0.15 %, 5–12 Hz flutter up to 0.08 % |
 
+**Hands on.** Grab the playing record (it's out of its sleeve while the album plays) and
+turn it: the music follows your hand, backwards and forwards up to where it was, and plays
+on from wherever you let go. A playing cassette gets **Rewind** and **Fast Forward**
+buttons beside Play: they latch like a deck's (click again, or Play, to stop), wind at 16×
+through the whole queue with the motor and tape rushing, clunk in and out, and the reels
+race. Playback carries on from the new place.
+
+**Format Artwork** (album menu, or right-click the Record/Cassette/Flip button) finds
+artwork from editions actually released on vinyl, cassette or CD: MusicBrainz lists the
+album's releases with their formats, and the Cover Art Archive has their scans. Pick a
+sleeve or J-card front, a back, and the record label, cassette or disc; they are shown when
+the album is displayed as that media. CDs also get TheAudioDB's and fanart.tv's disc art.
+
 Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
 volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
 playback pauses. **Enable Physical Audio FX** turns all of it off. The effects are a

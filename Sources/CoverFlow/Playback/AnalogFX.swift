@@ -204,13 +204,23 @@ struct AnalogFXParameters: Equatable, Sendable {
     var fadeSeconds: Double = AnalogSettings.Default.fadeSeconds
     /// Player volume (0 when muted), so the noise follows the volume control.
     var outputGain: Float = 1
+    /// Tape winding: signed multiple of play speed (+16 fast forward, −16 rewind), 0 when not.
+    var windSpeed: Double = 0
+    /// The record is held by hand; noise keeps going although the player is paused.
+    var scratching = false
 
-    static func make(settings: AnalogSettings, media: PhysicalMedia, playing: Bool, volume: Float) -> AnalogFXParameters {
+    /// How much faster than playing the tape winds.
+    static let windSpeed = 16.0
+
+    static func make(settings: AnalogSettings, media: PhysicalMedia, playing: Bool, volume: Float,
+                     windSpeed: Double = 0, scratching: Bool = false) -> AnalogFXParameters {
         var p = AnalogFXParameters()
+        p.scratching = scratching
+        p.windSpeed = settings.enabled ? windSpeed : 0
         p.rotationSeconds = settings.speed.rotationSeconds
         p.tapeType = settings.tapeType
         p.fadeSeconds = max(0.02, min(3, settings.fadeSeconds))
-        p.noiseOn = playing || !settings.autoMute
+        p.noiseOn = playing || scratching || !settings.autoMute
         p.outputGain = max(0, min(1, volume))
         guard settings.enabled else { return p }
         func unit(_ v: Double) -> Float { Float(max(0, min(1, v))) }
@@ -232,6 +242,12 @@ struct AnalogFXParameters: Equatable, Sendable {
 }
 
 // MARK: - DSP
+
+/// Where the hand holds the record (see AnalogDSP.setScratch).
+struct ScratchControl: Equatable, Sendable {
+    var active = false
+    var offsetSeconds = 0.0
+}
 
 /// A transposed direct form II biquad (RBJ cookbook coefficients).
 struct Biquad {
@@ -332,6 +348,24 @@ final class AnalogDSP {
     /// Needle-drop thump: a decaying low sine.
     private var thumpAmplitude: Float = 0, thumpDecay: Float = 0, thumpPhase: Float = 0
 
+    // Scratching: the last ~11 s of music, read back at the hand's speed.
+    static let historyLength = 1 << 19
+    private let historyMask = (1 << 19) - 1
+    private var historyL: UnsafeMutablePointer<Float>, historyR: UnsafeMutablePointer<Float>
+    private var historyWrite = 0, historyCount = 0
+    private(set) var scratchActive = false
+    /// Frames behind the newest sample: where the hand wants the needle, and where it is.
+    private var scratchTarget = 1.0
+    private(set) var scratchRead = 1.0
+    private var scratchGain: Float = 0, scratchFadeStep: Float = 0
+    private var scratchFollow = 0.0
+    private var scratchDC: (Float, Float, Float, Float) = (0, 0, 0, 0)
+
+    // Tape winding.
+    private var windTarget: Float = 0, windLevel: Float = 0, windRise: Float = 0, windFall: Float = 0
+    private var windMotorPhase = 0.0, windReelPhase = 0.0, windCounter = 0
+    private var windBand = Biquad()
+
     // Level calibration: each noise at 100 % (before the player volume).
     static let rumbleGain: Float = 0.22       // ≈ −40 dBFS RMS, 20–40 Hz
     static let dragGain: Float = 0.022        // ≈ −40 dBFS RMS surface friction
@@ -342,10 +376,14 @@ final class AnalogDSP {
         self.sampleRate = sampleRate
         delay = .allocate(capacity: Self.delayLength * 2)
         delay.initialize(repeating: 0, count: Self.delayLength * 2)
+        historyL = .allocate(capacity: Self.historyLength)
+        historyL.initialize(repeating: 0, count: Self.historyLength)
+        historyR = .allocate(capacity: Self.historyLength)
+        historyR.initialize(repeating: 0, count: Self.historyLength)
         configure(sampleRate: sampleRate)
     }
 
-    deinit { delay.deallocate() }
+    deinit { delay.deallocate(); historyL.deallocate(); historyR.deallocate() }
 
     /// Call off the render thread (from allocateRenderResources).
     func configure(sampleRate: Double) {
@@ -354,6 +392,14 @@ final class AnalogDSP {
         baseDelay = Float(0.004 * sampleRate)
         delay.update(repeating: 0, count: Self.delayLength * 2)
         writeIndex = 0
+        historyL.update(repeating: 0, count: Self.historyLength)
+        historyR.update(repeating: 0, count: Self.historyLength)
+        historyWrite = 0; historyCount = 0
+        scratchFadeStep = Float(1 / (0.005 * sampleRate))
+        scratchFollow = 1 - exp(-1 / (0.012 * sampleRate))
+        windRise = Float(1 - exp(-1 / (0.35 * sampleRate)))
+        windFall = Float(1 - exp(-1 / (0.2 * sampleRate)))
+        windBand = Biquad(.bandPass, frequency: 500, q: 1.4, sampleRate: sampleRate)
         tapeLowPass = (Biquad(.lowPass, frequency: 15_000, q: 0.6, sampleRate: sampleRate),
                        Biquad(.lowPass, frequency: 15_000, q: 0.6, sampleRate: sampleRate))
         hissHighPass = (Biquad(.highPass, frequency: 1_800, q: 0.6, sampleRate: sampleRate),
@@ -380,7 +426,16 @@ final class AnalogDSP {
     /// Takes new settings. Real-time safe (no allocation).
     func apply(_ next: AnalogFXParameters) {
         let wasOn = parameters.noiseOn
+        let wasWinding = parameters.windSpeed
         parameters = next
+        windTarget = Float(min(1, abs(next.windSpeed) / AnalogFXParameters.windSpeed))
+        // The transport's buttons latch and release with a clunk.
+        if (wasWinding == 0) != (next.windSpeed == 0) || wasWinding * next.windSpeed < 0 {
+            thumpAmplitude = 0.08
+            thumpDecay = Float(exp(-1 / (0.02 * sampleRate)))
+            thumpPhase = 0
+            trigger(amplitude: 0.12, decayMs: 4, pan: -0.2)
+        }
         updateHissContour(next.tapeType)
         // Needle drop when a record starts playing.
         if next.noiseOn && !wasOn && (next.surfaceNoise > 0 || next.dust > 0) {
@@ -389,6 +444,19 @@ final class AnalogDSP {
             thumpPhase = 0
             trigger(amplitude: 0.05 + 0.1 * next.dust, decayMs: 2.5, pan: 0)
         }
+    }
+
+    /// Grab (or move, or let go of) the record. `offsetSeconds` is where the hand has
+    /// moved it, relative to where it was grabbed: negative is backwards. It can't go
+    /// past the newest music or further back than the history holds.
+    func setScratch(_ control: ScratchControl) {
+        if control.active && !scratchActive {
+            scratchRead = 1; scratchDC = (0, 0, 0, 0)
+        }
+        scratchActive = control.active
+        guard control.active else { return }
+        let behind = -control.offsetSeconds * sampleRate
+        scratchTarget = min(max(1, behind.isFinite ? behind : 1), Double(max(1, historyCount - 4)))
     }
 
     /// Wow and flutter as pitch deviations at full wear: wow 0.05–0.15 %, flutter 0.02–0.08 %.
@@ -483,63 +551,98 @@ final class AnalogDSP {
             let fl = tapeLowPass.0.process(l), fr = tapeLowPass.1.process(r)
             l += (fl - l) * color; r += (fr - r) * color
 
-            // Noise beds.
-            guard noiseEnvelope > 0 else { left[i] = l; right[i] = r; continue }
+            // The record held by hand: play the recent past at the hand's speed.
+            if !scratchActive {
+                historyL[historyWrite] = l; historyR[historyWrite] = r
+                historyWrite = (historyWrite + 1) & historyMask
+                if historyCount < Self.historyLength { historyCount += 1 }
+            }
+            if scratchActive || scratchGain > 0 {
+                scratchGain = scratchActive ? min(1, scratchGain + scratchFadeStep) : max(0, scratchGain - scratchFadeStep)
+                if scratchActive { scratchRead += (scratchTarget - scratchRead) * scratchFollow }
+                let newest = (historyWrite - 1) & historyMask
+                let hl = Self.hermite(historyL, newest, scratchRead, historyMask)
+                let hr = Self.hermite(historyR, newest, scratchRead, historyMask)
+                // A held record sits on one sample; block the DC so letting go never thumps.
+                let yl = hl - scratchDC.0 + 0.9995 * scratchDC.2, yr = hr - scratchDC.1 + 0.9995 * scratchDC.3
+                scratchDC = (hl, hr, yl, yr)
+                l += (yl - l) * scratchGain; r += (yr - r) * scratchGain
+            }
+
+            // Noise beds (faded with playback) and one-shots and the transport (never faded).
+            let envelope = noiseEnvelope
             var nl: Float = 0, nr: Float = 0
-            if surface > 0.0001 || dust > 0.0001 {
-                rotationPhase += rotationStep
-                if rotationPhase >= 1 {
-                    rotationPhase -= 1
-                    // The same scratch, once every turn.
-                    if dust > 0.0001 {
-                        scratch = Click()
-                        scratch.amplitude = 0.06 * dust.squareRoot()
-                        scratch.decay = Float(exp(-1 / (0.0012 * fs)))
-                        scratch.left = 1; scratch.right = 0.7
-                        scratchNoise = NoiseSource(seed: scratchSeed)
+            var ml: Float = 0, mr: Float = 0
+            if envelope > 0 {
+                if surface > 0.0001 || dust > 0.0001 {
+                    rotationPhase += rotationStep
+                    if rotationPhase >= 1 {
+                        rotationPhase -= 1
+                        // The same scratch, once every turn.
+                        if dust > 0.0001 {
+                            scratch = Click()
+                            scratch.amplitude = 0.06 * dust.squareRoot() * envelope
+                            scratch.decay = Float(exp(-1 / (0.0012 * fs)))
+                            scratch.left = 1; scratch.right = 0.7
+                            scratchNoise = NoiseSource(seed: scratchSeed)
+                        }
                     }
                 }
-            }
-            if surface > 0.0001 {
-                let a = surface * surface.squareRoot()
-                // Rumble is mostly mono; drag swells a little with the record's eccentricity.
-                let rum = rumble.process(noise.gaussian()) * Self.rumbleGain * a
-                let swell = 1 + 0.25 * Float(sin(2 * Double.pi * rotationPhase))
-                let dl = dragLowPass.0.process(dragHighPass.0.process(noise.gaussian()))
-                let dr = dragLowPass.1.process(dragHighPass.1.process(noise.gaussian()))
-                nl += rum + dl * Self.dragGain * a * swell
-                nr += rum + dr * Self.dragGain * a * swell
-            }
-            if dust > 0.0001 {
-                if noise.unit() < clickChance {
+                if surface > 0.0001 {
+                    let a = surface * surface.squareRoot()
+                    // Rumble is mostly mono; drag swells a little with the record's eccentricity.
+                    let rum = rumble.process(noise.gaussian()) * Self.rumbleGain * a
+                    let swell = 1 + 0.25 * Float(sin(2 * Double.pi * rotationPhase))
+                    let dl = dragLowPass.0.process(dragHighPass.0.process(noise.gaussian()))
+                    let dr = dragLowPass.1.process(dragHighPass.1.process(noise.gaussian()))
+                    nl += rum + dl * Self.dragGain * a * swell
+                    nr += rum + dr * Self.dragGain * a * swell
+                }
+                if dust > 0.0001, noise.unit() < clickChance {
                     // Mostly faint ticks, occasionally a loud pop.
                     let u = noise.unit()
-                    let amplitude = (0.006 + 0.45 * u * u * u * u) * (0.35 + 0.65 * dust)
+                    let amplitude = (0.006 + 0.45 * u * u * u * u) * (0.35 + 0.65 * dust) * envelope
                     trigger(amplitude: amplitude, decayMs: 0.5 + 2.5 * noise.unit(), pan: noise.bipolar())
                 }
-                for c in clicks.indices where clicks[c].amplitude > 0.00001 {
-                    let s = render(&clicks[c], noise: &noise)
-                    nl += s * clicks[c].left; nr += s * clicks[c].right
+                if hiss > 0.0001 {
+                    let a = hiss * hiss.squareRoot() * Self.hissGain * p.tapeType.hissLevel
+                    nl += hissPresence.0.process(hissHighPass.0.process(noise.gaussian())) * a
+                    nr += hissPresence.1.process(hissHighPass.1.process(noise.gaussian())) * a
                 }
-                if scratch.amplitude > 0.00001 {
-                    let s = render(&scratch, noise: &scratchNoise)
-                    nl += s * scratch.left; nr += s * scratch.right
-                }
+            }
+            for c in clicks.indices where clicks[c].amplitude > 0.00001 {
+                let s = render(&clicks[c], noise: &noise)
+                ml += s * clicks[c].left; mr += s * clicks[c].right
+            }
+            if scratch.amplitude > 0.00001 {
+                let s = render(&scratch, noise: &scratchNoise)
+                ml += s * scratch.left; mr += s * scratch.right
             }
             if thumpAmplitude > 0.00001 {
                 thumpPhase += Float(2 * Double.pi * 48 / fs)
                 let t = thumpAmplitude * sinf(thumpPhase)
                 thumpAmplitude *= thumpDecay
-                nl += t; nr += t
+                ml += t; mr += t
             }
-            if hiss > 0.0001 {
-                let a = hiss * hiss.squareRoot() * Self.hissGain * p.tapeType.hissLevel
-                nl += hissPresence.0.process(hissHighPass.0.process(noise.gaussian())) * a
-                nr += hissPresence.1.process(hissHighPass.1.process(noise.gaussian())) * a
+            // Fast wind: the motor's whine and the tape rushing past the guides, rising
+            // and falling as the reels spin up and down.
+            windLevel += (windTarget - windLevel) * (windTarget > windLevel ? windRise : windFall)
+            if windLevel > 0.0005 {
+                windMotorPhase += 2 * Double.pi * (50 + 110 * Double(windLevel)) / fs
+                windReelPhase += 2 * Double.pi * (1.5 + 7 * Double(windLevel)) / fs
+                if windMotorPhase > 2 * Double.pi { windMotorPhase -= 2 * Double.pi }
+                if windReelPhase > 2 * Double.pi { windReelPhase -= 2 * Double.pi }
+                windCounter += 1
+                if windCounter >= 64 {
+                    windCounter = 0
+                    windBand.set(.bandPass, frequency: 500 + 2_500 * Double(windLevel), q: 1.4, sampleRate: fs)
+                }
+                let motor = Float(sin(windMotorPhase) + 0.35 * sin(2 * windMotorPhase)) * 0.02 * windLevel
+                let rush = windBand.process(noise.gaussian()) * 0.12 * windLevel * (1 + 0.35 * Float(sin(windReelPhase)))
+                ml += motor + rush * 0.9; mr += motor + rush
             }
-            let g = noiseEnvelope * gain
-            left[i] = l + nl * g
-            right[i] = r + nr * g
+            left[i] = l + (nl * envelope + ml) * gain
+            right[i] = r + (nr * envelope + mr) * gain
         }
     }
 
@@ -562,12 +665,17 @@ final class AnalogDSP {
 final class AnalogFXKernel: @unchecked Sendable {
     let dsp = AnalogDSP()
     private let pending = OSAllocatedUnfairLock<AnalogFXParameters?>(initialState: nil)
+    private let scratch = OSAllocatedUnfairLock(initialState: ScratchControl())
     fileprivate var inputList: UnsafeMutablePointer<AudioBufferList>?
     fileprivate var inputBuffer: AVAudioPCMBuffer?
     fileprivate var capacity: AVAudioFrameCount = 0
 
     func update(_ parameters: AnalogFXParameters) {
         pending.withLock { $0 = parameters }
+    }
+
+    func updateScratch(_ control: ScratchControl) {
+        scratch.withLock { $0 = control }
     }
 
     /// Render thread: picks up new parameters if the lock is free right now.
@@ -578,6 +686,7 @@ final class AnalogFXKernel: @unchecked Sendable {
         }) ?? nil {
             dsp.apply(next)
         }
+        if let control = scratch.withLockIfAvailable({ $0 }) { dsp.setScratch(control) }
     }
 }
 
