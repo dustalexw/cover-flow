@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import ImageIO
 
 /// The album's title and artist under the Cover Flow carousel. With Cover Lettering on,
 /// they're set in the fonts that match the cover's own lettering; an artist logo, when
@@ -61,21 +62,87 @@ struct AlbumCaptionTitles: View {
     }
 }
 
-/// An artist logo (usually a transparent PNG), at a set height and never wider than a
-/// caption. A soft shadow keeps white logos readable on light backgrounds.
+/// An artist or album logo (usually a transparent PNG), at a set height and never wider
+/// than a caption. Empty transparent margins are trimmed first, since many logos sit
+/// off-centre on a wide canvas, so the logo lines up with the title. A soft shadow keeps
+/// white logos readable on light backgrounds.
 struct ArtistLogoView: View {
     let logo: AlbumImage
     var height: CGFloat = 30
     var alignment: HorizontalAlignment = .center
+    @EnvironmentObject private var library: LibraryStore
     @Environment(\.colorScheme) private var scheme
+    @State private var image: (file: String, image: NSImage)?
 
     var body: some View {
-        let aspect = logo.pixelHeight > 0 ? CGFloat(logo.pixelWidth) / CGFloat(logo.pixelHeight) : 3
-        let width = min(320, height * aspect)
-        AlbumImageView(image: logo, pointSize: max(width, height), cornerRadius: 0)
-            .frame(width: width, height: min(height, width / max(aspect, 0.1)))
-            .shadow(color: .black.opacity(scheme == .light ? 0.55 : 0.25), radius: 1.5, y: 0.5)
-            .frame(height: height, alignment: Alignment(horizontal: alignment, vertical: .center))
+        let shown = image?.file == logo.file ? image?.image : TrimmedLogoCache.shared.cached(logo.file)
+        Group {
+            if let shown, shown.size.height > 0 {
+                let aspect = shown.size.width / shown.size.height
+                let width = min(320, height * aspect)
+                Image(nsImage: shown)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: width, height: min(height, width / max(aspect, 0.1)))
+                    .shadow(color: .black.opacity(scheme == .light ? 0.55 : 0.25), radius: 1.5, y: 0.5)
+            } else {
+                Color.clear.frame(width: 1)
+            }
+        }
+        .frame(height: height, alignment: Alignment(horizontal: alignment, vertical: .center))
+        .task(id: logo.file) {
+            guard TrimmedLogoCache.shared.cached(logo.file) == nil else { return }
+            let url = library.artwork.fileURL(logo.file), file = logo.file
+            if let trimmed = await Task.detached(priority: .userInitiated, operation: { TrimmedLogoCache.trimmed(url) }).value {
+                TrimmedLogoCache.shared.store(trimmed, for: file)
+                image = (file, trimmed)
+            }
+        }
+    }
+}
+
+/// Logos with their empty transparent margins cut off, kept in memory by file name.
+final class TrimmedLogoCache: @unchecked Sendable {
+    static let shared = TrimmedLogoCache()
+    private let cache = NSCache<NSString, NSImage>()
+
+    func cached(_ file: String) -> NSImage? { cache.object(forKey: file as NSString) }
+    func store(_ image: NSImage, for file: String) { cache.setObject(image, forKey: file as NSString) }
+
+    /// The image cropped to its visible pixels (alpha above about 3%), at most 1200
+    /// pixels on its longer side.
+    static func trimmed(_ url: URL) -> NSImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let full = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1200,
+              ] as CFDictionary) else { return nil }
+        let width = full.width, height = full.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn: Bool = rgba.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(full, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        var crop = CGRect(x: 0, y: 0, width: width, height: height)
+        if drawn {
+            var minX = width, maxX = -1, minY = height, maxY = -1
+            for y in 0..<height {
+                for x in 0..<width where rgba[(y * width + x) * 4 + 3] > 8 {
+                    minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+            // Rows are stored top first, matching cropping(to:).
+            if maxX >= minX, maxY >= minY {
+                crop = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+            }
+        }
+        let image = full.cropping(to: crop) ?? full
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 }
 
