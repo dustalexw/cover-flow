@@ -208,6 +208,8 @@ struct ArtworkDownloadView: View {
     private var sources: [ArtSource] {
         var list: [ArtSource] = []
         if useArchive { list.append(.coverArtArchive) }
+        // Only the archive knows which release (and so which media) an image shows.
+        if isEdition { return list }
         if useAudioDB { list.append(.theAudioDB) }
         if useFanart && !fanartKey.trimmingCharacters(in: .whitespaces).isEmpty { list.append(.fanartTV) }
         return list
@@ -383,7 +385,7 @@ struct ArtworkDownloadView: View {
                 }
                     .buttonStyle(.borderedProminent).disabled(busy)
             }
-            Text("\(isEdition ? "\(format.label) artwork is kept apart from the album’s own and shown when the album is displayed as \(format.label.lowercased()). The archive’s images come from releases on \(format.label.lowercased()) first." : saveDescription) Album search by MusicBrainz.")
+            Text("\(isEdition ? "\(format.label) artwork is kept apart from the album’s own and shown when the album is displayed as \(format.label.lowercased()). Only scans of releases issued on \(format.label.lowercased()) are offered (Cover Art Archive)." : saveDescription) Album search by MusicBrainz.")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(24)
@@ -425,10 +427,14 @@ struct ArtworkDownloadView: View {
             HStack(spacing: 10) {
                 Text("Sources").foregroundStyle(.secondary)
                 sourceToggle("Cover Art Archive", isOn: $useArchive, source: .coverArtArchive)
-                sourceToggle("TheAudioDB", isOn: $useAudioDB, source: .theAudioDB)
-                sourceToggle("fanart.tv", isOn: $useFanart, source: .fanartTV)
-                    .disabled(fanartKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .help(fanartKey.isEmpty ? "Add a free fanart.tv API key in Settings › Back Covers & Disc Art to use it." : "Disc art and covers from fanart.tv")
+                Group {
+                    sourceToggle("TheAudioDB", isOn: $useAudioDB, source: .theAudioDB)
+                    sourceToggle("fanart.tv", isOn: $useFanart, source: .fanartTV)
+                        .disabled(fanartKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .help(fanartKey.isEmpty ? "Add a free fanart.tv API key in Settings › Back Covers & Disc Art to use it." : "Disc art and covers from fanart.tv")
+                }
+                .disabled(isEdition)
+                .help(isEdition ? "TheAudioDB and fanart.tv don’t say which release their art comes from (usually the CD), so \(format.label.lowercased()) art comes only from the Cover Art Archive’s scans of \(format.label.lowercased()) releases." : "")
             }
         }
         .font(.callout)
@@ -552,6 +558,11 @@ struct ArtworkDownloadView: View {
             Text("\(tab.label) isn’t being looked for. Tick it under Look for.").font(.caption).foregroundStyle(.secondary)
         } else if sources.isEmpty {
             Text("Turn on at least one source.").font(.caption).foregroundStyle(.secondary)
+        } else if tabCandidates.isEmpty && loading.isEmpty && isEdition {
+            Text(candidates.isEmpty
+                 ? "No \(format.label.lowercased()) release of this album has artwork in the Cover Art Archive. Choose a file, or try another result."
+                 : "The \(format.label.lowercased()) releases in the Cover Art Archive have no \(label(tab).lowercased()) scan. Choose a file, or try another result.")
+                .font(.caption).foregroundStyle(.secondary)
         } else if tabCandidates.isEmpty && loading.isEmpty {
             Text("No \(tab.label.lowercased()) found in the sources that are on. Choose a file, or try another result.")
                 .font(.caption).foregroundStyle(.secondary)
