@@ -94,14 +94,18 @@ final class AlbumSceneRefiner: @unchecked Sendable {
     private var pipeline: StableDiffusionPipeline?
     private var generation = 0
 
-    func refine(_ scene: CGImage, cover: CGRect, seed: UInt64, style: SceneRefinementStyle) async -> SceneRefinementOutcome {
+    /// `echoesCover: false` skips the style's mirrored cover echo, for starting scenes
+    /// that already continue the cover.
+    func refine(_ scene: CGImage, cover: CGRect, seed: UInt64, style: SceneRefinementStyle,
+                echoesCover: Bool = true) async -> SceneRefinementOutcome {
         guard let modelURL = Self.modelURL else { return .failed(Self.unavailableReason) }
         let cancelled = RefinementCancellation()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 queue.async {
                     continuation.resume(returning: self.run(scene, cover: cover, seed: seed, style: style,
-                                                            modelURL: modelURL, cancelled: cancelled))
+                                                            echoesCover: echoesCover, modelURL: modelURL,
+                                                            cancelled: cancelled))
                 }
             }
         } onCancel: {
@@ -109,8 +113,8 @@ final class AlbumSceneRefiner: @unchecked Sendable {
         }
     }
 
-    private func run(_ scene: CGImage, cover: CGRect, seed: UInt64, style: SceneRefinementStyle, modelURL: URL,
-                     cancelled: RefinementCancellation) -> SceneRefinementOutcome {
+    private func run(_ scene: CGImage, cover: CGRect, seed: UInt64, style: SceneRefinementStyle, echoesCover: Bool,
+                     modelURL: URL, cancelled: RefinementCancellation) -> SceneRefinementOutcome {
         generation += 1
         defer { scheduleUnload() }
         guard !cancelled.isCancelled else { return .failed("Cancelled.") }
@@ -118,7 +122,7 @@ final class AlbumSceneRefiner: @unchecked Sendable {
             return .failed("The scene couldn’t be read.")
         }
         let settings = SceneRefinementSettings.settings(for: style, colors: SceneColorWords.describe(raster, cover: cover))
-        let start = settings.coverEcho > 0
+        let start = echoesCover && settings.coverEcho > 0
             ? SceneRefinementCompositor.echoCover(scene: raster, cover: cover, amount: settings.coverEcho)
             : raster
         guard let startImage = start.image else { return .failed("The scene couldn’t be prepared.") }

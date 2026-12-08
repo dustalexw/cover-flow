@@ -37,6 +37,9 @@ struct AlbumAppearanceView: View {
     @State private var textInput = ""
     @State private var accentInput = ""
     @State private var preparing = true
+    /// The scene description being typed; applied to the draft with Apply, so the
+    /// preview doesn't repaint on every keystroke.
+    @State private var promptInput = ""
 
     private var album: Album? { library.album(albumID) }
     private var automaticColors: AlbumDetailPalette {
@@ -101,6 +104,7 @@ struct AlbumAppearanceView: View {
         .onAppear {
             guard !loaded, let album else { return }
             draft = album.panelAppearance; loaded = true
+            promptInput = draft.scenePrompt ?? ""
         }
         .task(id: album?.artworkKey) {
             guard let album else { return }
@@ -117,7 +121,7 @@ struct AlbumAppearanceView: View {
         .task(id: previewKey) {
             guard let album else { return }
             preparing = true
-            let style = await library.artwork.albumPanelStyle(album, appearance: settings)
+            let style = await library.artwork.albumPanelStyle(album, appearance: settings, waitForPainting: true)
             guard !Task.isCancelled else { return }
             // Update text and scene together so changing a picker never creates
             // an unreadable intermediate frame with old imagery and new ink.
@@ -161,8 +165,40 @@ struct AlbumAppearanceView: View {
                         Slider(value: $draft.sceneStrength, in: 0...1)
                             .accessibilityLabel("Scene strength")
                             .disabled(!draft.sceneEnabled || album?.hasArtwork != true)
-                        Button("Regenerate Scene") { draft.sceneVariation &+= 1 }
+                        Button(draft.paintsWithFlux && FluxSceneOutpainter.isSupported ? "Repaint Scene" : "Regenerate Scene") {
+                            draft.sceneVariation &+= 1
+                        }
                             .disabled(!draft.sceneEnabled || album?.hasArtwork != true || preparing)
+                        if FluxSceneOutpainter.isSupported {
+                            Toggle("Paint with FLUX.2", isOn: Binding(get: { draft.paintsWithFlux },
+                                                                       set: { draft.paintsScene = $0 }))
+                                .disabled(!draft.sceneEnabled || album?.hasArtwork != true)
+                            Text(FluxSceneOutpainter.modelsDownloaded
+                                 ? "Continues the cover’s own scene with on-device outpainting. Takes a minute or two, then it’s saved."
+                                 : "Continues the cover’s own scene with on-device outpainting. The first time downloads about 5 GB.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if draft.paintsWithFlux {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Scene description").font(.system(size: 12))
+                                    TextField("Automatic, from the cover", text: $promptInput, axis: .vertical)
+                                        .lineLimit(2...4)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.system(size: 12))
+                                        .onSubmit(applyPrompt)
+                                    HStack {
+                                        Button("Apply", action: applyPrompt)
+                                            .disabled(promptInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                      == (draft.customScenePrompt ?? "") || preparing)
+                                        Button("Clear") { promptInput = ""; applyPrompt() }
+                                            .disabled(draft.customScenePrompt == nil || preparing)
+                                    }
+                                    Text("Describe what should surround the cover, for example “a foggy pine forest at dawn”. Also used for the immersive scene.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
                         if AlbumSceneRefiner.isAvailable {
                             Picker("Stable Diffusion", selection: Binding<SceneRefinementStyle?>(
                                 get: { draft.requestedRefinement },
@@ -194,6 +230,7 @@ struct AlbumAppearanceView: View {
                 }
                 Button("Reset to Cover") {
                     draft = AlbumAppearance()
+                    promptInput = ""
                     backgroundInput = automaticColors.background.hex
                     textInput = automaticColors.foreground.hex
                     accentInput = automaticColors.accent.hex
@@ -204,12 +241,33 @@ struct AlbumAppearanceView: View {
         }
     }
 
+    private func applyPrompt() {
+        let trimmed = promptInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.scenePrompt = trimmed.isEmpty ? nil : trimmed
+    }
+
     /// One line under the preview: progress while preparing, then whether a requested
     /// Stable Diffusion refinement is showing or why it isn't.
     @ViewBuilder private var previewStatus: some View {
         let refining = draft.sceneEnabled && draft.refinesScene && AlbumSceneRefiner.isAvailable
+        let painting = draft.sceneEnabled && draft.paintsWithFlux && FluxSceneOutpainter.isSupported
+            && album?.hasArtwork == true
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if preparing {
+            if preparing && painting {
+                ProgressView().controlSize(.small)
+                Text(FluxSceneOutpainter.modelsDownloaded
+                     ? "Painting scene with FLUX.2… this takes a minute or two."
+                     : "Painting scene with FLUX.2… the first time also downloads about 5 GB.")
+                    .foregroundStyle(.secondary)
+            } else if painting && preview?.painted == true {
+                Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
+                Text("Painted with FLUX.2.").foregroundStyle(.secondary)
+            } else if painting && !preparing && preview?.scene != nil {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                Text("FLUX.2 couldn’t paint this scene. Showing the regular scene; Repaint Scene tries again.")
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if preparing {
                 ProgressView().controlSize(.small)
                 Text(refining ? "Refining scene with Stable Diffusion…" : "Preparing preview…")
                     .foregroundStyle(.secondary)

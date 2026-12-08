@@ -25,15 +25,19 @@ struct AlbumViewScreen: View {
             let topInset: CGFloat = immersive ? max(24, h * 0.025) : 38
             let artMax = CGSize(width: w - (narrow ? 28 : 56),
                                 height: max(80, h - topInset - controlsHeight - (immersive ? 18 : 22)))
+            let sceneShown = immersive && controller.immersiveScenes && player.currentAlbum?.hasArtwork == true
+            let blending = sceneShown && controller.blendCover
+            let coverRect: CGRect = {
+                let aspect = player.currentAlbum?.artworkAspect ?? 1
+                let coverWidth = min(artMax.width, artMax.height * aspect)
+                let coverHeight = coverWidth / aspect
+                return CGRect(x: (w - coverWidth) / 2, y: topInset + (artMax.height - coverHeight) / 2,
+                              width: coverWidth, height: coverHeight)
+            }()
             ZStack {
                 TintBackground(tintHex: player.currentAlbum?.tintHex)
-                if immersive, controller.immersiveScenes, let album = player.currentAlbum, album.hasArtwork {
-                    let aspect = album.artworkAspect
-                    let coverWidth = min(artMax.width, artMax.height * aspect)
-                    let coverHeight = coverWidth / aspect
-                    ImmersiveArtworkScene(album: album, viewport: geo.size,
-                        cover: CGRect(x: (w - coverWidth) / 2, y: topInset + (artMax.height - coverHeight) / 2,
-                                      width: coverWidth, height: coverHeight))
+                if sceneShown, let album = player.currentAlbum {
+                    ImmersiveArtworkScene(album: album, viewport: geo.size, cover: coverRect)
                 }
                 if !immersive {
                     // Lets the window be dragged by its background without fighting the controls.
@@ -43,7 +47,8 @@ struct AlbumViewScreen: View {
                 VStack(spacing: 0) {
                     Spacer(minLength: topInset)
                     ZStack {
-                        HeroArtwork(album: player.currentAlbum, maxSize: artMax, hasTrack: player.hasTrack)
+                        HeroArtwork(album: player.currentAlbum, maxSize: artMax, hasTrack: player.hasTrack,
+                                    blended: blending)
                         if player.hasTrack {
                             WindowDragArea(onDoubleClick: { if immersive { controller.exitImmersive() } else { controller.apply(.immersive) } })
                                 .frame(maxWidth: artMax.width, maxHeight: artMax.height)
@@ -60,6 +65,14 @@ struct AlbumViewScreen: View {
                         .allowsHitTesting(controlsVisible)
                         .accessibilityHidden(!controlsVisible)
                     Spacer(minLength: immersive ? 10 : 12)
+                }
+
+                if blending {
+                    // Over the cover only: the scene's own shading, plus dimming and desaturation
+                    // to the scene's level. It covers the cover and the scene beneath its
+                    // dissolving edges alike, so the edges stay continuous.
+                    CoverBlendShade(match: controller.coverMatch, viewport: geo.size, cover: coverRect)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: controller.coverMatch)
                 }
 
                 // Top bar: title + size presets + options. Fades with the controls.
@@ -164,6 +177,8 @@ struct HeroArtwork: View {
     let album: Album?
     let maxSize: CGSize
     let hasTrack: Bool
+    /// Immersive blending: edges dissolve into the scene, with no rounded corners or shadow.
+    var blended = false
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var state: AppState
@@ -193,8 +208,10 @@ struct HeroArtwork: View {
             }
         }
         .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: hasTrack ? 6 : 14, style: .continuous))
-        .shadow(color: .black.opacity(hasTrack ? (scheme == .dark ? 0.6 : 0.3) : 0), radius: 30, y: 16)
+        .clipShape(RoundedRectangle(cornerRadius: hasTrack && !blended ? 6 : (blended ? 0 : 14), style: .continuous))
+        .mask { if blended && hasTrack { CoverBlendShade.featheredEdges(size) } else { Rectangle() } }
+        .shadow(color: .black.opacity(hasTrack && !blended ? (scheme == .dark ? 0.6 : 0.3) : 0), radius: 30, y: 16)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: blended)
         .animation(reduceMotion ? .linear(duration: 0.15) : .easeInOut(duration: 0.6), value: shown?.key)
         .task(id: key) {
             guard let album, album.hasArtwork else {
@@ -514,9 +531,35 @@ private struct ImmersiveSceneStyleMenu: View {
     @EnvironmentObject private var controller: AlbumViewController
     private var album: Album? { player.currentAlbum }
     private var selected: SceneRefinementStyle { album?.panelAppearance.immersiveStyle ?? .extend }
+    @AppStorage(FluxSceneOutpainter.enabledKey) private var paintWithFlux = false
+    @State private var describing = false
 
     var body: some View {
         Menu {
+            Button("Retry Scene") {
+                guard let album else { return }
+                var appearance = album.panelAppearance
+                appearance.immersiveVariation = (appearance.immersiveVariation ?? 0) &+ 1
+                library.updateAppearance(album.id, appearance: appearance)
+                controller.immersiveScenes = true
+            }
+            .help("Makes a fresh scene for this album. Painted and refined scenes are made again.")
+            if FluxSceneOutpainter.isSupported {
+                Button(album?.panelAppearance.customScenePrompt == nil ? "Describe Scene…" : "Edit Scene Description…") {
+                    describing = true
+                }
+                .help("Tell FLUX.2 what should surround the cover.")
+            }
+            Divider()
+            Toggle("Blend Cover into Scene", isOn: $controller.blendCover)
+                .help("Dissolves the cover’s edges into the scene and keeps the cover no brighter than its surroundings.")
+            if FluxSceneOutpainter.isSupported {
+                Toggle(FluxSceneOutpainter.modelsDownloaded
+                       ? "Paint Extend Scenes with FLUX.2"
+                       : "Paint Extend Scenes with FLUX.2 (downloads about 5 GB)", isOn: $paintWithFlux)
+                    .help("Continues each cover’s scene past its edges with on-device outpainting. A scene takes one to a few minutes the first time, then it is saved.")
+            }
+            Divider()
             ForEach(SceneRefinementStyle.allCases) { style in
                 Button {
                     guard let album else { return }
@@ -534,16 +577,63 @@ private struct ImmersiveSceneStyleMenu: View {
                 .help(style.summary)
             }
         } label: {
-            Text("Scene: \(selected.label)")
+            Text("Scene: \(selected.label)" + (paintWithFlux && FluxSceneOutpainter.isSupported && selected == .extend ? " · FLUX.2" : ""))
                 .font(.system(size: 11, weight: .semibold))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .disabled(album?.hasArtwork != true || !AlbumSceneRefiner.isAvailable)
+        .disabled(album?.hasArtwork != true)
         .help(AlbumSceneRefiner.isAvailable
               ? "Choose an immersive scene style for this album. First preparation takes about 10–40 seconds, then it is saved."
               : AlbumSceneRefiner.unavailableReason)
+        .sheet(isPresented: $describing) {
+            if let album {
+                SceneDescriptionSheet(album: album) { text in
+                    var appearance = album.panelAppearance
+                    appearance.scenePrompt = text
+                    library.updateAppearance(album.id, appearance: appearance)
+                    // FLUX paints from the description, so make sure it's on.
+                    if FluxSceneOutpainter.isSupported { paintWithFlux = true }
+                    controller.immersiveScenes = true
+                }
+            }
+        }
         .accessibilityLabel("Immersive scene style")
         .accessibilityValue(selected.label)
+    }
+}
+
+/// Edits the description FLUX.2 paints an album's scenes from. Empty means automatic.
+private struct SceneDescriptionSheet: View {
+    let album: Album
+    let save: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Scene Description").font(.headline)
+            Text("Describe what should surround the cover of “\(album.title)”, for example “a foggy pine forest at dawn” or “the same city at night, seen from higher up”. FLUX.2 keeps the cover’s grain and colors. Leave it empty for an automatic scene.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Automatic, from the cover", text: $text, axis: .vertical)
+                .lineLimit(3...6)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Button("Use Automatic") { save(nil); dismiss() }
+                    .disabled(album.panelAppearance.customScenePrompt == nil)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Paint Scene") {
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    save(trimmed.isEmpty ? nil : trimmed)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onAppear { text = album.panelAppearance.scenePrompt ?? "" }
     }
 }
