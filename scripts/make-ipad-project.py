@@ -111,7 +111,7 @@ def generate(device):
                 CFBundleExecutable='$(EXECUTABLE_NAME)', CFBundlePackageType='APPL', CFBundleShortVersionString='1.2.0', CFBundleVersion='3',
                 LSRequiresIPhoneOS=True, UILaunchScreen={}, UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes': False},
                 UIBackgroundModes=['audio'], UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
-                CFBundleDocumentTypes=[{'CFBundleTypeName': 'Audio files', 'LSHandlerRank': 'Alternate', 'LSItemContentTypes': ['public.audio', 'public.movie']}],
+                CFBundleDocumentTypes=[{'CFBundleTypeName': 'Audio files', 'LSHandlerRank': 'Alternate', 'LSItemContentTypes': ['public.audio', 'public.movie']}, {'CFBundleTypeName': 'Zipped albums', 'LSHandlerRank': 'Alternate', 'LSItemContentTypes': ['public.zip-archive']}],
                 ITSAppUsesNonExemptEncryption=False)
     info['UISupportedInterfaceOrientations'] = ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']
     info['UISupportedInterfaceOrientations~ipad'] = info['UISupportedInterfaceOrientations'] + ['UIInterfaceOrientationPortraitUpsideDown']
