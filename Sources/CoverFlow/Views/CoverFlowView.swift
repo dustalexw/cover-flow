@@ -546,7 +546,6 @@ struct AlbumCaption: View {
     var onFlip: (() -> Void)? = nil
     var turnStyle: CoverTurnStyle = .flipWithDiscs
     var media: PhysicalMedia = .cd
-    @State private var formatArt: FormatArtworkRequest?
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var state: AppState
@@ -638,7 +637,6 @@ struct AlbumCaption: View {
                             .help(flipHelp(album))
                             .contextMenu {
                                 AlbumMediaPicker(albumID: album.id)
-                                FormatArtworkMenu(album: album, request: $formatArt)
                                 Divider()
                                 Picker("When Turning a Cover Over", selection: $turnStyleSetting) {
                                     ForEach(CoverTurnStyle.allCases) { Text($0.label).tag($0) }
@@ -678,9 +676,6 @@ struct AlbumCaption: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, compact ? 32 : 24)
         .animation(nil, value: album?.id)
-        .sheet(item: $formatArt) { request in
-            FormatArtworkView(request: request).environmentObject(library)
-        }
     }
 
     private func meta(_ album: Album) -> String {

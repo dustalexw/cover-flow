@@ -464,6 +464,15 @@ enum ArtworkKind: String, CaseIterable, Identifiable, Sendable {
         case .booklet: return "Booklet"
         }
     }
+    /// The kind as stored with a vinyl or cassette edition's artwork (fronts included).
+    var editionKind: AlbumImageKind {
+        switch self {
+        case .front: return .front
+        case .back: return .back
+        case .disc: return .disc
+        case .booklet: return .booklet
+        }
+    }
     var imageKind: AlbumImageKind? {
         switch self {
         case .front: return nil
@@ -529,12 +538,23 @@ extension MusicLookupClient {
 
     /// One source's images for an album (cached). The Cover Art Archive's other editions
     /// are only looked up when `editions` is true (they matter for back and disc art).
-    func artCandidates(_ match: ArtworkMatch, source: ArtSource, editions: Bool = true, fanartKey: String? = nil) async -> [ArtCandidate] {
+    ///
+    /// For a vinyl or cassette `format`, the archive's images come from releases on that
+    /// media first (sleeves, J-cards, record labels and tapes), then the album's own; the
+    /// other sources have no edition-specific art and answer as for a CD.
+    func artCandidates(_ match: ArtworkMatch, source: ArtSource, editions: Bool = true, fanartKey: String? = nil,
+                       format: PhysicalMedia = .cd) async -> [ArtCandidate] {
         let group = match.id.uuidString.lowercased()
-        let cacheKey = "\(source.rawValue)|\(group)|\(source == .coverArtArchive && editions)"
+        let edition = format == .vinyl || format == .cassette
+        let cacheKey = "\(source.rawValue)|\(group)|\(source == .coverArtArchive && editions)|\(source == .coverArtArchive && edition ? format.rawValue : "")"
         if let cached = candidateCache[cacheKey] { return cached }
         var result: [ArtCandidate] = []
         switch source {
+        case .coverArtArchive where edition:
+            async let own = artCandidates(match, source: .coverArtArchive, editions: false, fanartKey: fanartKey)
+            let scans = await formatEditionCandidates(match, format: format)
+            var seen = Set<URL>()
+            result = (scans + (await own).filter { $0.kind != .booklet }).filter { seen.insert($0.url).inserted }
         case .coverArtArchive:
             // The group's own index and the edition list are fetched at the same time.
             let indexURL = URL(string: "https://coverartarchive.org/release-group/\(group)")!
@@ -727,10 +747,22 @@ extension MusicLookupClient {
     /// Cover Art Archive releases in that format. CDs also get TheAudioDB's and
     /// fanart.tv's cut-out disc art.
     func formatArtCandidates(_ match: ArtworkMatch, format: PhysicalMedia, fanartKey: String? = nil) async -> [ArtCandidate] {
+        var result = await formatEditionCandidates(match, format: format)
+        if format == .cd {
+            async let audioDB = artCandidates(match, source: .theAudioDB, fanartKey: fanartKey)
+            async let fanart = artCandidates(match, source: .fanartTV, fanartKey: fanartKey)
+            result += (await audioDB + fanart).filter { $0.kind == .disc }
+        }
+        var seen = Set<URL>()
+        return result.filter { seen.insert($0.url).inserted }
+    }
+
+    /// Fronts, backs and medium scans from up to six Cover Art Archive releases on `format`.
+    func formatEditionCandidates(_ match: ArtworkMatch, format: PhysicalMedia) async -> [ArtCandidate] {
         let group = match.id.uuidString.lowercased()
         let browse = URL(string: "https://musicbrainz.org/ws/2/release?release-group=\(group)&inc=media&fmt=json&limit=100")!
         let editions = (try? Self.parseFormatEditions(try await fetch(browse, limit: 4 * 1024 * 1024), format: format)) ?? []
-        var result = await withTaskGroup(of: (Int, [ArtCandidate]).self) { tasks in
+        let result = await withTaskGroup(of: (Int, [ArtCandidate]).self) { tasks in
             for (i, edition) in editions.prefix(6).enumerated() {
                 tasks.addTask {
                     let url = URL(string: "https://coverartarchive.org/release/\(edition.id)")!
@@ -742,14 +774,7 @@ extension MusicLookupClient {
             for await item in tasks { all.append(item) }
             return all.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
         }
-        result = result.filter { $0.kind != .booklet }
-        if format == .cd {
-            async let audioDB = artCandidates(match, source: .theAudioDB, fanartKey: fanartKey)
-            async let fanart = artCandidates(match, source: .fanartTV, fanartKey: fanartKey)
-            result += (await audioDB + fanart).filter { $0.kind == .disc }
-        }
-        var seen = Set<URL>()
-        return result.filter { seen.insert($0.url).inserted }
+        return result.filter { $0.kind != .booklet }
     }
 
     /// Releases with a medium in `format` and cover art, most scans first, labelled like

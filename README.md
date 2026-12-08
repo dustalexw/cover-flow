@@ -146,11 +146,13 @@ through the whole queue and clunk in and out. The wind is synthesized fresh each
 motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack
 ticks against the shell, and now and then a guide squeals. The reels race. Playback carries on from the new place.
 
-**Format Artwork** (album menu, or right-click the Record/Cassette/Flip button) finds
-artwork from editions actually released on vinyl, cassette or CD: MusicBrainz lists the
-album's releases with their formats, and the Cover Art Archive has their scans. Pick a
-sleeve or J-card front, a back, and the record label, cassette or disc; they are shown when
-the album is displayed as that media. CDs also get TheAudioDB's and fanart.tv's disc art.
+**Find Artwork Online…** (album menu) has CD, Vinyl and Cassette tabs at the top and opens
+on the media the album is shown as. Vinyl and cassette work just like CD, with the same
+search, sources (Cover Art Archive, TheAudioDB, fanart.tv), previews and picks: choose a
+sleeve or J-card, a back, and the record label or tape. The Cover Art Archive's images come
+from releases actually issued on that media first (MusicBrainz lists each release's
+formats). Edition artwork is kept apart from the album's own and shown when the album is
+displayed as that media.
 
 Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
 volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
