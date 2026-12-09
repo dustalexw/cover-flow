@@ -926,9 +926,9 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Removes an edition's artwork (or, with nil, every edition's).
-    func removeFormatImages(_ id: UUID, format: PhysicalMedia?) {
+    func removeFormatImages(_ id: UUID, format: PhysicalMedia?, kinds: Set<AlbumImageKind>? = nil) {
         guard let i = albumIndex[id], let images = albums[i].formatImages else { return }
-        let gone = images.filter { format == nil || $0.format == format }
+        let gone = images.filter { (format == nil || $0.format == format) && (kinds == nil || kinds!.contains($0.kind)) }
         guard !gone.isEmpty else { return }
         artwork.removeExtras(gone)
         let rest = images.filter { image in !gone.contains { $0.file == image.file } }

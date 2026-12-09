@@ -158,6 +158,8 @@ struct VinylPackage: View {
     let reduceMotion: Bool
     /// The playing album's record can be grabbed and scratched once it's out.
     var scratchable = false
+    /// The jacket turned over to its back (the record comes out too).
+    var flipped = false
 
     var body: some View {
         let diameter = size * 0.97
@@ -170,12 +172,111 @@ struct VinylPackage: View {
                 .animation(reduceMotion ? .easeOut(duration: 0.2)
                            : .spring(response: 0.7, dampingFraction: 0.84).delay(out ? 0.05 : 0), value: out)
                 .accessibilityHidden(true)
-            if look.innerSleeve {
-                InnerSleeve(size: size)
-                    .offset(x: size * 0.045)
-                    .accessibilityHidden(true)
+            VinylJacketTurning(album: album, size: size, finish: look.finish, innerSleeve: look.innerSleeve,
+                               flipped: flipped, reduceMotion: reduceMotion)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// The jacket, turning over to its back like a CD sleeve. The back isn't built until it
+/// turns (FlippableCover), so scrolling past stays cheap.
+struct VinylJacketTurning: View {
+    let album: Album
+    let size: CGFloat
+    let finish: SleeveFinish
+    /// The paper inner sleeve peeking out of the open edge. It turns with the jacket, so
+    /// nothing white is left standing behind it.
+    var innerSleeve = false
+    let flipped: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        FlippableCover(angle: flipped ? 180 : 0, reduceMotion: reduceMotion) {
+            ZStack {
+                if innerSleeve {
+                    InnerSleeve(size: size)
+                        .offset(x: size * 0.045)
+                        .accessibilityHidden(true)
+                }
+                VinylJacket(album: album, size: size, finish: finish).equatable()
             }
-            VinylJacket(album: album, size: size, finish: look.finish).equatable()
+        } back: {
+            EditionBackCover(album: album, size: size, media: .vinyl, cornerRadius: 1.5)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// The back of a vinyl sleeve or cassette J-card: the edition's own back (Find Artwork
+/// Online › Vinyl or Cassette), else the album's back cover, else a printed one.
+struct EditionBackCover: View {
+    let album: Album
+    let size: CGFloat
+    let media: PhysicalMedia
+    var cornerRadius: CGFloat = 3
+
+    var body: some View {
+        if let back = album.formatImage(media, .back) {
+            AlbumImageView(image: back, pointSize: size, cornerRadius: cornerRadius, fill: true)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .accessibilityElement()
+                .accessibilityLabel("Back of the \(media.label.lowercased()) edition of \(album.title)")
+                .accessibilityAddTraits(.isImage)
+        } else {
+            BackCoverView(album: album, size: size)
+        }
+    }
+}
+
+/// A cassette case seen from behind: the J-card's back through the clear shell.
+struct CassetteCaseBack: View {
+    let album: Album
+    let size: CGFloat
+
+    var body: some View {
+        let width = size * 0.63
+        ZStack {
+            Color(white: 0.12)
+            Group {
+                if let back = album.formatImage(.cassette, .back) {
+                    AlbumImageView(image: back, pointSize: size, cornerRadius: 0, fill: true)
+                } else if let back = album.backImage {
+                    AlbumImageView(image: back, pointSize: size, cornerRadius: 0, fill: true)
+                } else {
+                    BackCoverView(album: album, size: size * 0.95)
+                }
+            }
+            .frame(width: width * 0.96, height: size * 0.95)
+            .clipped()
+            RoundedRectangle(cornerRadius: size * 0.012)
+                .fill(LinearGradient(colors: [.white.opacity(0.18), .clear, .white.opacity(0.06)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            RoundedRectangle(cornerRadius: size * 0.012)
+                .strokeBorder(Color.white.opacity(0.3), lineWidth: max(0.8, size * 0.005))
+        }
+        .frame(width: width, height: size * 0.98)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.012, style: .continuous))
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityLabel("Back of the cassette case of \(album.title)")
+        .accessibilityAddTraits(.isImage)
+    }
+}
+
+/// The case, turning over to show the J-card's back.
+struct CassetteCaseTurning: View {
+    let album: Album
+    let size: CGFloat
+    let flipped: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        FlippableCover(angle: flipped ? 180 : 0, reduceMotion: reduceMotion) {
+            CassetteCase(album: album, size: size).equatable()
+        } back: {
+            CassetteCaseBack(album: album, size: size)
         }
         .frame(width: size, height: size)
     }
@@ -549,6 +650,8 @@ struct CassettePackage: View {
     let reduceMotion: Bool
     /// The playing cassette, centred: its tape can be dragged past the head by hand.
     var scrubbable = false
+    /// The case turned over to its back (the cassette comes out too).
+    var flipped = false
 
     var body: some View {
         Group {
@@ -563,7 +666,7 @@ struct CassettePackage: View {
                         .animation(reduceMotion ? .easeOut(duration: 0.2)
                                    : .spring(response: 0.65, dampingFraction: 0.84).delay(out ? 0.05 : 0), value: out)
                         .accessibilityHidden(true)
-                    CassetteCase(album: album, size: size).equatable()
+                    CassetteCaseTurning(album: album, size: size, flipped: flipped, reduceMotion: reduceMotion)
                 }
             } else {
                 // Bare: the cassette rests on the shelf; turning it over shows side B.
@@ -1196,14 +1299,14 @@ extension CassetteBody: Equatable {
 extension VinylPackage: Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.size == rhs.size && lhs.out == rhs.out && lhs.spinning == rhs.spinning && lhs.reduceMotion == rhs.reduceMotion
-            && lhs.scratchable == rhs.scratchable && lhs.look == rhs.look && lhs.album == rhs.album
+            && lhs.scratchable == rhs.scratchable && lhs.flipped == rhs.flipped && lhs.look == rhs.look && lhs.album == rhs.album
     }
 }
 
 extension CassettePackage: Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.size == rhs.size && lhs.out == rhs.out && lhs.isPlayingAlbum == rhs.isPlayingAlbum
-            && lhs.reduceMotion == rhs.reduceMotion && lhs.scrubbable == rhs.scrubbable
+            && lhs.reduceMotion == rhs.reduceMotion && lhs.scrubbable == rhs.scrubbable && lhs.flipped == rhs.flipped
             && lhs.look == rhs.look && lhs.album == rhs.album
     }
 }

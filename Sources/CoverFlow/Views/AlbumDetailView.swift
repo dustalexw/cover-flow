@@ -13,7 +13,8 @@ struct AlbumDetailView: View {
     @State private var trackToRemove: Track?
     @State private var confirmingTrackRemoval = false
     @State private var trackToEdit: IDRef?
-    @State private var formatArt: FormatArtworkRequest?
+    /// The edition Find Artwork Online opens on: the media the album is shown as.
+    @State private var downloadFormat: PhysicalMedia = .cd
 
     var body: some View {
         Group {
@@ -27,16 +28,13 @@ struct AlbumDetailView: View {
                 .frame(width: 420, height: 200)
             }
         }
-        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil && formatArt == nil,
+        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
                                      onDismiss: { dismiss() }, onTogglePlayback: { player.togglePlayPause() }))
         .sheet(item: $state.editAlbum) { ref in
             AlbumEditView(albumID: ref.id).environmentObject(library)
         }
         .sheet(item: $trackToEdit) { ref in
             TrackEditView(trackID: ref.id).environmentObject(library)
-        }
-        .sheet(item: $formatArt) { request in
-            FormatArtworkView(request: request).environmentObject(library)
         }
         .sheet(item: $state.appearanceAlbum) { ref in
             AlbumAppearanceView(albumID: ref.id).environmentObject(library)
@@ -63,6 +61,12 @@ struct AlbumDetailView: View {
                     await library.replaceExtraImages(albumID, with: images)
                 }, onRemoveExtras: { items in
                     library.removeExtraImages(albumID, only: items)
+                }, initialFormat: downloadFormat, onUseEdition: { format, images, removals in
+                    guard library.album(albumID) != nil else { throw MusicLookupError.itemRemoved }
+                    if !removals.isEmpty { library.removeFormatImages(albumID, format: format, kinds: Set(removals)) }
+                    if !images.isEmpty { _ = await library.replaceFormatImages(albumID, format: format, with: images.map { ($0.kind, $0.data) }) }
+                }, currentEditionImage: { format, kind in
+                    library.album(albumID)?.formatImage(format, kind).map { library.artwork.fileURL($0.file) }
                 })
             }
         }
@@ -174,7 +178,7 @@ struct AlbumDetailView: View {
                 .buttonStyle(AlbumDetailButtonStyle(palette: colors))
             // Its own view, compared by value: the panel redraws with every playback tick,
             // and rebuilding an open menu closes its submenus.
-            AlbumMoreMenu(album: album, colors: colors, player: player, formatArt: $formatArt,
+            AlbumMoreMenu(album: album, colors: colors, player: player, downloadFormat: $downloadFormat,
                           downloadArtwork: $downloadArtwork, downloadKind: $downloadKind)
                 .equatable()
             Spacer()
@@ -499,7 +503,7 @@ private struct AlbumMoreMenu: View, Equatable {
     let colors: AlbumDetailPalette
     /// Not observed: playback ticks must not rebuild the open menu.
     let player: PlayerEngine
-    @Binding var formatArt: FormatArtworkRequest?
+    @Binding var downloadFormat: PhysicalMedia
     @Binding var downloadArtwork: Bool
     @Binding var downloadKind: ArtworkKind
     @EnvironmentObject private var library: LibraryStore
@@ -516,14 +520,17 @@ private struct AlbumMoreMenu: View, Equatable {
             Divider()
             Button("Edit Album Info…") { state.editAlbum = IDRef(id: album.id) }
             Button("Colors & Scene…") { state.appearanceAlbum = IDRef(id: album.id) }
-            Button("Find Artwork Online…") { downloadKind = .front; downloadArtwork = true }
+            Button("Find Artwork Online…") {
+                // Opens on the edition the album is shown as; CD, vinyl and cassette are tabs.
+                downloadFormat = AnalogSettings.load().media(for: album)
+                downloadKind = .front; downloadArtwork = true
+            }
             if !album.isDemo {
-                Button("Find Back Cover & Disc Art Online…") { downloadKind = library.album(album.id)?.backImage == nil ? .back : .disc; downloadArtwork = true }
+                Button("Find Back Cover & Disc Art Online…") { downloadFormat = .cd; downloadKind = library.album(album.id)?.backImage == nil ? .back : .disc; downloadArtwork = true }
                 Button("Fill In Missing Back & Disc Art Automatically") { library.findExtraArt([album.id]) }
                     .disabled(library.importProgress != nil)
             }
             CustomArtworkMenu(album: album)
-            FormatArtworkMenu(album: album, request: $formatArt)
             if album.hasArtwork && !album.isDemo { Button("Remove Artwork") { library.removeArtwork(album.id) } }
             if album.hasExtraImages { Button(album.bookletPages.isEmpty ? "Remove Back & Disc Art" : "Remove Back, Disc & Booklet Art") { library.removeExtraImages(album.id) } }
             Divider()

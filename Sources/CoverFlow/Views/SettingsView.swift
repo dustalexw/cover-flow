@@ -35,6 +35,7 @@ struct SettingsView: View {
     @State private var organizeCount = 0
     @AppStorage(LibraryStore.writeEditsDefaultsKey) private var writeEditsToFiles = false
     @AppStorage(ExtraArtSettings.fanartKeyDefaultsKey) private var fanartKey = ""
+    @AppStorage(ExtraArtSettings.discogsTokenDefaultsKey) private var discogsToken = ""
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
 
     var body: some View {
@@ -106,6 +107,11 @@ struct SettingsView: View {
                     .textFieldStyle(.roundedBorder)
                 Text("A free personal key from fanart.tv adds its large collection of disc art.")
                     .font(.caption).foregroundStyle(.secondary)
+                SecureField("Discogs personal access token (optional)", text: $discogsToken)
+                    .textFieldStyle(.roundedBorder)
+                Text("A free token (discogs.com › Settings › Developers › Generate new token) adds Discogs to Find Artwork Online: photos of releases catalogued as vinyl, cassette or CD, for vinyl and cassette artwork. This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button("Find Missing Back Covers & Disc Art") {
                     library.findExtraArt(library.albums.filter { library.needsExtraArt($0) }.map(\.id))
                 }

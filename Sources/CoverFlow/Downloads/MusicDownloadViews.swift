@@ -111,6 +111,11 @@ struct ArtworkDownloadView: View {
     let onUse: (Data) async throws -> Void
     var onUseExtras: (([ExtraImage]) async throws -> Void)? = nil
     var onRemoveExtras: (([(kind: AlbumImageKind, disc: Int?)]) async -> Void)? = nil
+    /// Vinyl and cassette edition artwork, kept apart from the CD's: saves (images to
+    /// use, kinds to remove) for the edition picked at the top.
+    var onUseEdition: ((PhysicalMedia, [ExtraImage], [AlbumImageKind]) async throws -> Void)? = nil
+    /// Where the album's current edition image of a kind is stored, to show it.
+    var currentEditionImage: ((PhysicalMedia, AlbumImageKind) -> URL?)? = nil
     @Environment(\.dismiss) private var dismiss
     @AppStorage(ExtraArtSettings.fanartKeyDefaultsKey) private var fanartKey = ""
     @AppStorage("artworkDownload.wantFront") private var wantFront = true
@@ -120,8 +125,12 @@ struct ArtworkDownloadView: View {
     @AppStorage("artworkDownload.useArchive") private var useArchive = true
     @AppStorage("artworkDownload.useAudioDB") private var useAudioDB = true
     @AppStorage("artworkDownload.useFanart") private var useFanart = true
+    @AppStorage("artworkDownload.useDiscogs") private var useDiscogs = true
+    @AppStorage(ExtraArtSettings.discogsTokenDefaultsKey) private var discogsToken = ""
     @State private var title: String
     @State private var artist: String
+    /// CD (the album's own artwork), or a vinyl or cassette edition's.
+    @State private var format: PhysicalMedia
     @State private var results: [ArtworkMatch] = []
     @State private var selected: ArtworkMatch?
     /// Each source's images for the selected album, as they arrive.
@@ -159,17 +168,35 @@ struct ArtworkDownloadView: View {
          currentImage: ((ArtworkKind, Int?) -> URL?)? = nil,
          onUse: @escaping (Data) async throws -> Void,
          onUseExtras: (([ExtraImage]) async throws -> Void)? = nil,
-         onRemoveExtras: (([(kind: AlbumImageKind, disc: Int?)]) async -> Void)? = nil) {
+         onRemoveExtras: (([(kind: AlbumImageKind, disc: Int?)]) async -> Void)? = nil,
+         initialFormat: PhysicalMedia = .cd,
+         onUseEdition: ((PhysicalMedia, [ExtraImage], [AlbumImageKind]) async throws -> Void)? = nil,
+         currentEditionImage: ((PhysicalMedia, AlbumImageKind) -> URL?)? = nil) {
         self.album = album; self.saveDescription = saveDescription; self.discCount = max(1, discCount)
         self.currentImage = currentImage
         self.onUse = onUse; self.onUseExtras = onUseExtras; self.onRemoveExtras = onRemoveExtras
+        self.onUseEdition = onUseEdition; self.currentEditionImage = currentEditionImage
+        _format = State(initialValue: onUseEdition != nil && (initialFormat == .vinyl || initialFormat == .cassette) ? initialFormat : .cd)
         _title = State(initialValue: MusicLookupClient.searchTitle(album.title)); _artist = State(initialValue: album.artist)
         _tab = State(initialValue: onUseExtras == nil ? .front : initialKind)
     }
 
     // MARK: What to look for
 
-    private var kinds: [ArtworkKind] { onUseExtras == nil ? [.front] : ArtworkKind.allCases }
+    /// Looking for a vinyl or cassette edition's artwork rather than the album's own.
+    private var isEdition: Bool { format == .vinyl || format == .cassette }
+    private var kinds: [ArtworkKind] { isEdition ? [.front, .back, .disc] : onUseExtras == nil ? [.front] : ArtworkKind.allCases }
+    /// One record or tape per edition; the CD's own discs otherwise.
+    private var slotCount: Int { isEdition ? 1 : discCount }
+    private func label(_ kind: ArtworkKind) -> String {
+        switch (format, kind) {
+        case (.vinyl, .front): return "Sleeve"
+        case (.vinyl, .disc): return "Record Label"
+        case (.cassette, .front): return "J-Card"
+        case (.cassette, .disc): return "Tape"
+        default: return kind.label
+        }
+    }
     private func wants(_ kind: ArtworkKind) -> Bool {
         guard kinds.contains(kind) else { return false }
         if kinds.count == 1 { return true }
@@ -183,6 +210,10 @@ struct ArtworkDownloadView: View {
     private var sources: [ArtSource] {
         var list: [ArtSource] = []
         if useArchive { list.append(.coverArtArchive) }
+        let discogs = useDiscogs && !discogsToken.trimmingCharacters(in: .whitespaces).isEmpty
+        if discogs { list.append(.discogs) }
+        // Only the archive and Discogs know which release (and so which media) an image shows.
+        if isEdition { return list }
         if useAudioDB { list.append(.theAudioDB) }
         if useFanart && !fanartKey.trimmingCharacters(in: .whitespaces).isEmpty { list.append(.fanartTV) }
         return list
@@ -200,6 +231,7 @@ struct ArtworkDownloadView: View {
     /// The album's discs, plus any that already have art or a choice, plus ones added
     /// with Add Disc. A single-disc album gets one slot, whatever the sources list.
     private var discSlots: [Int] {
+        if isEdition { return [1] }
         let have = album.discImages.compactMap(\.disc).max() ?? 1
         let chosen = discs.filter { $0.value != .keep }.keys.max() ?? 1
         return Array(1...min(20, max(discCount, have, chosen, addedDiscs)))
@@ -218,11 +250,12 @@ struct ArtworkDownloadView: View {
     private var selectedNumber: Int? { tab == .disc ? disc : tab == .booklet ? page : nil }
 
     private func key(_ kind: ArtworkKind, _ number: Int?) -> String {
-        kind == .disc || kind == .booklet ? "\(kind.rawValue)\(number ?? 1)" : kind.rawValue
+        (isEdition ? format.rawValue + "." : "") + (kind == .disc || kind == .booklet ? "\(kind.rawValue)\(number ?? 1)" : kind.rawValue)
     }
     private var currentKey: String { key(tab, selectedNumber) }
 
     private func hasCurrent(_ kind: ArtworkKind, _ disc: Int?) -> Bool {
+        if isEdition { return album.formatImage(format, kind.editionKind) != nil }
         switch kind {
         case .front: return album.hasArtwork
         case .back: return album.backImage != nil
@@ -263,6 +296,12 @@ struct ArtworkDownloadView: View {
     /// Everything that will change, in order: front, back, then discs.
     private var plan: [(kind: ArtworkKind, disc: Int?, choice: Choice)] {
         var result: [(kind: ArtworkKind, disc: Int?, choice: Choice)] = []
+        if isEdition {
+            if front != .keep { result.append((.front, nil, front)) }
+            if back != .keep { result.append((.back, nil, back)) }
+            if let choice = discs[1], choice != .keep { result.append((.disc, 1, choice)) }
+            return result
+        }
         if front != .keep && front != .remove { result.append((.front, nil, front)) }
         if onUseExtras != nil {
             if back != .keep { result.append((.back, nil, back)) }
@@ -277,9 +316,9 @@ struct ArtworkDownloadView: View {
         let parts = plan.map { item -> String in
             let what: String
             switch item.kind {
-            case .front: what = "front"
+            case .front: what = isEdition ? label(.front).lowercased() : "front"
             case .back: what = "back"
-            case .disc: what = "disc \(item.disc ?? 1)"
+            case .disc: what = isEdition ? label(.disc).lowercased() : "disc \(item.disc ?? 1)"
             case .booklet: what = "booklet page \(item.disc ?? 1)"
             }
             switch item.choice {
@@ -303,21 +342,32 @@ struct ArtworkDownloadView: View {
             else if mine { set(kind, disc, .keep) }
         }
         pick(.front, nil, picks.front)
-        guard onUseExtras != nil else { return }
+        guard onUseExtras != nil || isEdition else { return }
         pick(.back, nil, picks.back)
         // Only the album's own discs are filled in; a single-disc album takes the first
         // disc image found even if a source lists it as another disc.
-        for number in 1...discCount {
-            pick(.disc, number, picks.discs[number] ?? (discCount == 1 ? picks.discs.keys.sorted().first.flatMap { picks.discs[$0] } : nil))
+        for number in 1...slotCount {
+            pick(.disc, number, picks.discs[number] ?? (slotCount == 1 ? picks.discs.keys.sorted().first.flatMap { picks.discs[$0] } : nil))
         }
-        for number in discs.keys where number > discCount && autoPicked.contains(key(.disc, number)) { set(.disc, number, .keep) }
+        for number in discs.keys where number > slotCount && autoPicked.contains(key(.disc, number)) { set(.disc, number, .keep) }
     }
 
     // MARK: Layout
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack { Text("Find Album Artwork").font(.title2.bold()); Spacer(); Button("Close") { cancelAll(); dismiss() } }
+            HStack {
+                Text("Find Album Artwork").font(.title2.bold())
+                if onUseEdition != nil {
+                    Picker("Edition", selection: $format) {
+                        ForEach([PhysicalMedia.cd, .vinyl, .cassette]) { Text($0.shortLabel).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .disabled(saving)
+                    .help("Artwork for the album itself (CD), or for its vinyl or cassette edition, shown when the album is displayed that way")
+                }
+                Spacer(); Button("Close") { cancelAll(); dismiss() }
+            }
             HStack {
                 TextField("Album title", text: $title).accessibilityLabel("Album title")
                 TextField("Artist", text: $artist).accessibilityLabel("Album artist")
@@ -339,8 +389,12 @@ struct ArtworkDownloadView: View {
                 }
                     .buttonStyle(.borderedProminent).disabled(busy)
             }
-            Text("\(saveDescription) Album search by MusicBrainz.")
+            Text("\(isEdition ? "\(format.label) artwork is kept apart from the album’s own and shown when the album is displayed as \(format.label.lowercased()). Only images of releases issued on \(format.label.lowercased()) are offered (Cover Art Archive, Discogs)." : saveDescription) Album search by MusicBrainz.")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if sources.contains(.discogs), let link = discogsPage {
+                // Discogs asks for this beside its data, linking to where it comes from.
+                Link("Data provided by Discogs", destination: link).font(.caption2)
+            }
         }
         .padding(24)
         #if os(macOS)
@@ -363,6 +417,7 @@ struct ArtworkDownloadView: View {
         .onChange(of: needsEditions) { _ in refreshSources() }
         .onChange(of: [wantFront, wantBack, wantDisc, wantBooklet]) { _ in applyDefaults(); loadPreviews() }
         .onChange(of: tab) { _ in loadPreviews() }
+        .onChange(of: format) { _ in switchFormat() }
         .onDisappear(perform: cancelAll)
     }
 
@@ -373,17 +428,24 @@ struct ArtworkDownloadView: View {
                     Text("Look for").foregroundStyle(.secondary)
                     Toggle("Front", isOn: $wantFront)
                     Toggle("Back", isOn: $wantBack)
-                    Toggle("Disc", isOn: $wantDisc)
-                    Toggle("Booklet", isOn: $wantBooklet)
+                    Toggle(isEdition ? label(.disc) : "Disc", isOn: $wantDisc)
+                    if kinds.contains(.booklet) { Toggle("Booklet", isOn: $wantBooklet) }
                 }
             }
             HStack(spacing: 10) {
                 Text("Sources").foregroundStyle(.secondary)
                 sourceToggle("Cover Art Archive", isOn: $useArchive, source: .coverArtArchive)
-                sourceToggle("TheAudioDB", isOn: $useAudioDB, source: .theAudioDB)
-                sourceToggle("fanart.tv", isOn: $useFanart, source: .fanartTV)
-                    .disabled(fanartKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .help(fanartKey.isEmpty ? "Add a free fanart.tv API key in Settings › Back Covers & Disc Art to use it." : "Disc art and covers from fanart.tv")
+                Group {
+                    sourceToggle("TheAudioDB", isOn: $useAudioDB, source: .theAudioDB)
+                    sourceToggle("fanart.tv", isOn: $useFanart, source: .fanartTV)
+                        .disabled(fanartKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .help(fanartKey.isEmpty ? "Add a free fanart.tv API key in Settings › Back Covers & Disc Art to use it." : "Disc art and covers from fanart.tv")
+                }
+                .disabled(isEdition)
+                .help(isEdition ? "TheAudioDB and fanart.tv don’t say which release their art comes from (usually the CD), so \(format.label.lowercased()) art comes only from \(format.label.lowercased()) releases in the Cover Art Archive and on Discogs." : "")
+                sourceToggle("Discogs", isOn: $useDiscogs, source: .discogs)
+                    .disabled(discogsToken.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .help(discogsToken.isEmpty ? "Add a free Discogs personal access token in Settings › Back Covers & Disc Art to use it." : "Photos of releases catalogued by format on Discogs. Its other photos aren’t labelled, so they’re offered as both backs and labels for you to pick.")
             }
         }
         .font(.callout)
@@ -431,7 +493,7 @@ struct ArtworkDownloadView: View {
         VStack(alignment: .leading, spacing: 10) {
             if kinds.count > 1 {
                 Picker("Artwork", selection: $tab) {
-                    ForEach(kinds) { Text($0.label).tag($0) }
+                    ForEach(kinds) { Text(label($0)).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden()
             }
@@ -444,7 +506,7 @@ struct ArtworkDownloadView: View {
                 }
                 .frame(width: 220, height: 220)
                 VStack(alignment: .leading, spacing: 8) {
-                    if tab == .disc {
+                    if tab == .disc && !isEdition {
                         HStack {
                             if discSlots.count > 1 {
                                 Picker("Disc", selection: $disc) {
@@ -485,7 +547,7 @@ struct ArtworkDownloadView: View {
                     HStack {
                         Button("Choose File…") { importing = true }
                         if currentChoice != .keep { Button("Keep Current") { setChoice(.keep) } }
-                        if tab != .front, onRemoveExtras != nil, hasCurrent(tab, selectedNumber), currentChoice != .remove {
+                        if tab != .front || isEdition, onRemoveExtras != nil || isEdition, hasCurrent(tab, selectedNumber), currentChoice != .remove {
                             Button("Remove") { setChoice(.remove) }
                         }
                     }
@@ -507,6 +569,12 @@ struct ArtworkDownloadView: View {
             Text("\(tab.label) isn’t being looked for. Tick it under Look for.").font(.caption).foregroundStyle(.secondary)
         } else if sources.isEmpty {
             Text("Turn on at least one source.").font(.caption).foregroundStyle(.secondary)
+        } else if tabCandidates.isEmpty && loading.isEmpty && isEdition {
+            let places = sources.contains(.discogs) ? "the Cover Art Archive or on Discogs" : "the Cover Art Archive"
+            Text(candidates.isEmpty
+                 ? "No \(format.label.lowercased()) release of this album has artwork in \(places).\(sources.contains(.discogs) ? "" : " A Discogs token (Settings) adds many more releases.") Choose a file, or try another result."
+                 : "The \(format.label.lowercased()) releases in \(places) have no \(label(tab).lowercased()) image. Choose a file, or try another result.")
+                .font(.caption).foregroundStyle(.secondary)
         } else if tabCandidates.isEmpty && loading.isEmpty {
             Text("No \(tab.label.lowercased()) found in the sources that are on. Choose a file, or try another result.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -632,7 +700,8 @@ struct ArtworkDownloadView: View {
 
     private func loadCurrent(_ kind: ArtworkKind, _ disc: Int?) async {
         let slot = key(kind, disc)
-        guard current[slot] == nil, let url = currentImage?(kind, disc) else { return }
+        let stored = isEdition ? currentEditionImage?(format, kind.editionKind) : currentImage?(kind, disc)
+        guard current[slot] == nil, let url = stored else { return }
         let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
         if let data { current[slot] = data }
     }
@@ -680,6 +749,26 @@ struct ArtworkDownloadView: View {
         refreshSources()
     }
 
+    /// The Discogs search for this album on this media, for the attribution link.
+    private var discogsPage: URL? {
+        var parts = URLComponents(string: "https://www.discogs.com/search/")
+        parts?.queryItems = [URLQueryItem(name: "q", value: "\(selected?.artist ?? artist) \(selected?.title ?? title)"),
+                             URLQueryItem(name: "type", value: "release"),
+                             URLQueryItem(name: "format_exact", value: MusicLookupClient.discogsFormat(format))]
+        return parts?.url
+    }
+
+    /// Another edition: its own choices, and each source asked again for its images.
+    private func switchFormat() {
+        sourceWork.values.forEach { $0.cancel() }; sourceWork = [:]
+        previewWork?.cancel()
+        front = .keep; back = .keep; discs = [:]; pages = [:]; autoPicked = []
+        found = [:]; loading = []; archiveHasEditions = false; message = nil
+        disc = 1
+        if !kinds.contains(tab) { tab = .front }
+        refreshSources()
+    }
+
     /// Asks each source that's on (and not asked yet) for the selected album, in parallel.
     private func refreshSources() {
         guard let match = selected else { return }
@@ -688,11 +777,11 @@ struct ArtworkDownloadView: View {
             let needed = sources.contains(source)
                 && (found[source] == nil || (source == .coverArtArchive && needsEditions && !archiveHasEditions))
             guard needed, sourceWork[source] == nil else { continue }
-            let editions = needsEditions
+            let editions = needsEditions, edition = format
             loading.insert(source)
             sourceWork[source] = Task {
-                let list = await MusicLookupClient.shared.artCandidates(match, source: source, editions: editions, fanartKey: fanart)
-                guard !Task.isCancelled, selected?.id == match.id else { return }
+                let list = await MusicLookupClient.shared.artCandidates(match, source: source, editions: editions, fanartKey: fanart, format: edition)
+                guard !Task.isCancelled, selected?.id == match.id, format == edition else { return }
                 found[source] = list
                 if source == .coverArtArchive { archiveHasEditions = editions }
                 loading.remove(source)
@@ -735,6 +824,7 @@ struct ArtworkDownloadView: View {
         saving = true; message = nil
         let items = plan
         let saveExtras = onUseExtras, removeExtras = onRemoveExtras
+        let edition: PhysicalMedia? = isEdition ? format : nil, saveEdition = onUseEdition
         saveWork = Task {
             defer { saving = false }
             do {
@@ -760,15 +850,23 @@ struct ArtworkDownloadView: View {
                     switch item.choice {
                     case .keep: continue
                     case .remove:
-                        if let kind = item.kind.imageKind { removals.append((kind: kind, disc: item.disc)) }
+                        if edition != nil { removals.append((kind: item.kind.editionKind, disc: nil)) }
+                        else if let kind = item.kind.imageKind { removals.append((kind: kind, disc: item.disc)) }
                         continue
                     case .file(_, let bytes): data = bytes
                     case .online:
                         guard let bytes = downloads[i] else { failed.append(name); continue }
                         data = bytes
                     }
-                    if item.kind == .front { frontData = data }
+                    if edition != nil { extras.append((kind: item.kind.editionKind, disc: nil, data: data)) }
+                    else if item.kind == .front { frontData = data }
                     else if let kind = item.kind.imageKind { extras.append((kind: kind, disc: item.disc, data: data)) }
+                }
+                if let edition, let saveEdition {
+                    try await saveEdition(edition, extras, removals.map(\.kind))
+                    if failed.isEmpty { dismiss() }
+                    else { message = "Couldn’t download the \(failed.joined(separator: ", ")). Everything else was saved; try again or choose another image." }
+                    return
                 }
                 if let frontData { try await onUse(frontData) }
                 if let removeExtras, !removals.isEmpty { await removeExtras(removals) }
