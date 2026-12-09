@@ -131,6 +131,45 @@ enum NoiseReduction: String, CaseIterable, Identifiable, Sendable {
     var hissFloor: Float { self == .off ? 1 : self == .dolbyB ? 0.32 : 0.1 }
 }
 
+/// The digital-to-analogue converter a CD player was built around.
+enum CDConverter: String, CaseIterable, Identifiable, Sendable {
+    case modern, early, philips14
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .modern: return "Modern (Clean)"
+        case .early: return "Early 16-bit (1983 Brick-wall Filter)"
+        case .philips14: return "14-bit (First-generation Philips)"
+        }
+    }
+}
+
+/// One-click settings for how scratched a disc is.
+enum CDCondition: String, CaseIterable, Identifiable, Sendable {
+    case pristine, light, library, coaster
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .pristine: return "Pristine (Default)"
+        case .light: return "Light Scratches"
+        case .library: return "Library Copy"
+        case .coaster: return "Coaster"
+        }
+    }
+    var scratches: Double {
+        switch self {
+        case .pristine: return 0
+        case .light: return 0.2
+        case .library: return 0.6
+        case .coaster: return 1.5
+        }
+    }
+    func apply(to defaults: UserDefaults = .standard) { defaults.set(scratches, forKey: AnalogSettings.Key.cdScratches) }
+    static func matching(_ settings: AnalogSettings) -> CDCondition? {
+        allCases.first { abs($0.scratches - settings.cdScratches) < 0.005 }
+    }
+}
+
 /// The mains frequency a ground-loop hum sits on.
 enum HumFrequency: String, CaseIterable, Identifiable, Sendable {
     case hz50 = "50", hz60 = "60"
@@ -233,6 +272,15 @@ struct AnalogSettings: Equatable {
         static let trackWander = "analog.eight.trackWander"
         static let squeal = "analog.eight.squeal"
         static let programChange = "analog.eight.programChange"
+        // Compact Disc
+        static let cdEnabled = "analog.cd.enabled"
+        static let cdDrive = "analog.cd.drive"
+        static let cdScratches = "analog.cd.scratches"
+        static let cdAntiSkip = "analog.cd.antiSkip"
+        static let cdConverter = "analog.cd.converter"
+        static let cdMegaBass = "analog.cd.megaBass"
+        static let cdPreEmphasis = "analog.cd.preEmphasis"
+        static let cdMechanics = "analog.cd.mechanics"
     }
 
     enum Default {
@@ -263,6 +311,8 @@ struct AnalogSettings: Equatable {
         static let crosstalk = 0.3
         static let trackWander = 0.3
         static let squeal = 0.1
+        static let cdDrive = 0.15
+        static let cdScratches = 0.0
         /// The most a sound slider goes to (200 %).
         static let sliderMax = 2.0
     }
@@ -319,6 +369,21 @@ struct AnalogSettings: Equatable {
     var squeal = Default.squeal
     /// The ka-chunk and gap when the cartridge changes program.
     var programChange = true
+    /// CD effects: the player's mechanics and character (a clean disc stays bit-perfect
+    /// apart from what is switched on here).
+    var cdEnabled = true
+    /// Spindle whine and laser servo noise.
+    var cdDrive = Default.cdDrive
+    /// How scratched the disc is: skips, stutters and read errors.
+    var cdScratches = Default.cdScratches
+    /// A portable player's anti-skip memory: skips become short dropouts.
+    var cdAntiSkip = false
+    var cdConverter: CDConverter = .modern
+    var cdMegaBass = false
+    /// A pre-emphasised disc on a player that doesn't decode it: bright and sizzly.
+    var cdPreEmphasis = false
+    /// Tray, spin-up and laser seek sounds.
+    var cdMechanics = true
 
     /// The speed playback runs at (1 is normal) for this media and record: the deck's
     /// speed against the record's, and the pitch fader.
@@ -381,6 +446,14 @@ struct AnalogSettings: Equatable {
         s.trackWander = number(Key.trackWander, Default.trackWander)
         s.squeal = number(Key.squeal, Default.squeal)
         s.programChange = defaults.object(forKey: Key.programChange) as? Bool ?? true
+        s.cdEnabled = defaults.object(forKey: Key.cdEnabled) as? Bool ?? true
+        s.cdDrive = number(Key.cdDrive, Default.cdDrive)
+        s.cdScratches = number(Key.cdScratches, Default.cdScratches)
+        s.cdAntiSkip = defaults.object(forKey: Key.cdAntiSkip) as? Bool ?? false
+        s.cdConverter = defaults.string(forKey: Key.cdConverter).flatMap(CDConverter.init) ?? .modern
+        s.cdMegaBass = defaults.object(forKey: Key.cdMegaBass) as? Bool ?? false
+        s.cdPreEmphasis = defaults.object(forKey: Key.cdPreEmphasis) as? Bool ?? false
+        s.cdMechanics = defaults.object(forKey: Key.cdMechanics) as? Bool ?? true
         return s
     }
 
@@ -573,6 +646,20 @@ struct AnalogFXParameters: Equatable, Sendable {
     var squeal: Float = 0
     /// Bumped each time the cartridge changes program (the ka-chunk).
     var programChanges = 0
+    // Compact Disc.
+    /// CD effects on (1) for a CD.
+    var cdColor: Float = 0
+    var cdDrive: Float = 0
+    var cdScratches: Float = 0
+    var cdAntiSkip = false
+    var cdConverter: CDConverter = .modern
+    var cdMegaBass = false
+    var cdPreEmphasis = false
+    /// Bumped when the disc starts spinning (and when a new disc goes in the tray).
+    var cdSpinUps = 0
+    var cdTrayLoads = 0
+    /// Bumped when the laser seeks (a track skip or a jump within one).
+    var cdSeeks = 0
 
     /// How much faster than playing the tape winds.
     static let windSpeed = 16.0
@@ -585,7 +672,8 @@ struct AnalogFXParameters: Equatable, Sendable {
     static func make(settings: AnalogSettings, media: PhysicalMedia, playing: Bool,
                      windSpeed: Double = 0, scratching: Bool = false, recordSpeed: VinylSpeed? = nil,
                      sidePosition: Double = 0, runningOut: Bool = false, sideFlips: Int = 0,
-                     programChanges: Int = 0) -> AnalogFXParameters {
+                     programChanges: Int = 0, cdSpinUps: Int = 0, cdTrayLoads: Int = 0,
+                     cdSeeks: Int = 0) -> AnalogFXParameters {
         var p = AnalogFXParameters()
         let record = recordSpeed ?? settings.speed
         p.scratching = scratching
@@ -653,14 +741,27 @@ struct AnalogFXParameters: Equatable, Sendable {
             p.trackWander = amount(settings.trackWander)
             p.squeal = amount(settings.squeal)
             p.programChanges = settings.programChange ? programChanges : 0
-        case .cd, .auto:
+        case .cd:
+            guard settings.cdEnabled else { break }
+            p.cdColor = 1
+            p.cdDrive = amount(settings.cdDrive)
+            p.cdScratches = amount(settings.cdScratches)
+            p.cdAntiSkip = settings.cdAntiSkip
+            p.cdConverter = settings.cdConverter
+            p.cdMegaBass = settings.cdMegaBass
+            p.cdPreEmphasis = settings.cdPreEmphasis
+            if settings.cdMechanics {
+                p.cdSpinUps = cdSpinUps; p.cdTrayLoads = cdTrayLoads; p.cdSeeks = cdSeeks
+            }
+            p.hum = amount(settings.hum)
+        case .auto:
             break
         }
         p.humFrequency = settings.humFrequency.hertz
         return p
     }
 
-    var isActive: Bool { surfaceNoise > 0 || dust > 0 || hiss > 0 || wowFlutter > 0 || tapeColor > 0 || vinylColor > 0 }
+    var isActive: Bool { surfaceNoise > 0 || dust > 0 || hiss > 0 || wowFlutter > 0 || tapeColor > 0 || vinylColor > 0 || cdColor > 0 }
 }
 
 /// What the vinyl / cassette indicator in the player shows.
@@ -680,7 +781,9 @@ struct AnalogFXStatus: Equatable, Sendable {
     /// nil when there's nothing to show: no track, or a CD.
     static func make(media: PhysicalMedia, settings: AnalogSettings, parameters: AnalogFXParameters,
                      hasTrack: Bool, audible: Bool, recordSpeed: VinylSpeed? = nil, rate: Double = 1) -> AnalogFXStatus? {
-        guard hasTrack, media == .vinyl || media == .cassette || media == .eightTrack else { return nil }
+        guard hasTrack, media != .auto else { return nil }
+        // A CD only shows when its effects are on: otherwise it is just the music.
+        if media == .cd && !(settings.enabled && settings.cdEnabled) { return nil }
         let on = settings.enabled && parameters.isActive
         let making = parameters.noiseOn || parameters.windSpeed != 0 || parameters.scratching
         return AnalogFXStatus(media: media, enabled: settings.enabled, sounding: on && making && audible,
@@ -809,6 +912,21 @@ final class AnalogDSP {
     private var crossBand = Biquad(), crossLow = Biquad()
     private var wander = 0.0, wanderCounter = 0
     private var chirpLevel: Float = 0, chirpPhase = 0.0, chirpPitch = 2_800.0, chirpDecay: Float = 0
+    // Compact Disc: converter filters, Mega Bass, undecoded emphasis.
+    private var cdFilter = (Biquad(), Biquad(), Biquad(), Biquad())
+    private var megaBass = (Biquad(), Biquad()), emphasis = (Biquad(), Biquad())
+    // The drive: spindle whine and the laser's servo.
+    private var spindlePhase = 0.0, servoBand = Biquad()
+    // Spin-up (and the tray), laser seeks.
+    private var spinRemaining = 0, spinLength = 1, spinPhase = 0.0
+    private var seekRemaining = 0, seekLength = 1, seekBand = Biquad()
+    // Skips on a scratched disc: a stutter replays a bit of the past; a read error holds
+    // samples (the player concealing what it can't read); anti-skip just drops out.
+    private enum CDError { case none, stutter, glitch, dropout }
+    private var cdError = CDError.none
+    private var errorRemaining = 0, errorTotal = 0
+    private var stutterStart = 0, stutterLength = 1, stutterPosition = 0
+    private var holdEvery = 8, holdCounter = 0, heldL: Float = 0, heldR: Float = 0
     // Print-through echo, one-pole low-passed.
     private var printLow: (Float, Float) = (0, 0), printCoefficient: Float = 0
     // Noise reduction "breathing": a follower of the music's level.
@@ -976,6 +1094,16 @@ final class AnalogDSP {
         crackleBand = (Biquad(.bandPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate),
                        Biquad(.bandPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate))
         printCoefficient = Float(1 - exp(-2 * Double.pi * 4_000 / sampleRate))
+        cdFilter = (Biquad(.lowPass, frequency: 18_500, q: 1.3, sampleRate: sampleRate),
+                    Biquad(.lowPass, frequency: 18_500, q: 1.3, sampleRate: sampleRate),
+                    Biquad(.lowPass, frequency: 19_500, q: 0.6, sampleRate: sampleRate),
+                    Biquad(.lowPass, frequency: 19_500, q: 0.6, sampleRate: sampleRate))
+        megaBass = (Biquad(.peaking(db: 9), frequency: 70, q: 0.7, sampleRate: sampleRate),
+                    Biquad(.peaking(db: 9), frequency: 70, q: 0.7, sampleRate: sampleRate))
+        emphasis = (Biquad(.peaking(db: 7), frequency: 10_000, q: 0.6, sampleRate: sampleRate),
+                    Biquad(.peaking(db: 7), frequency: 10_000, q: 0.6, sampleRate: sampleRate))
+        servoBand = Biquad(.bandPass, frequency: 3_200, q: 1.5, sampleRate: sampleRate)
+        seekBand = Biquad(.bandPass, frequency: 2_600, q: 2.5, sampleRate: sampleRate)
         crossBand = Biquad(.highPass, frequency: 250, q: 0.7, sampleRate: sampleRate)
         crossLow = Biquad(.lowPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate)
         mechanismBand = (Biquad(.bandPass, frequency: 260, q: 1.2, sampleRate: sampleRate),
@@ -1020,6 +1148,7 @@ final class AnalogDSP {
         let wasWinding = parameters.windSpeed
         let wasFlips = parameters.sideFlips
         let wasPrograms = parameters.programChanges
+        let wasSpins = parameters.cdSpinUps, wasTray = parameters.cdTrayLoads, wasSeeks = parameters.cdSeeks
         parameters = next
         windTarget = Float(min(1, abs(next.windSpeed) / AnalogFXParameters.windSpeed))
         // The transport's buttons latch and release with a clunk.
@@ -1064,6 +1193,24 @@ final class AnalogDSP {
             trigger(amplitude: 0.2, decayMs: 6, pan: -0.1)
             trigger(amplitude: 0.09, decayMs: 3, pan: 0.2)
             flipLength = Int(0.8 * sampleRate); flipRemaining = flipLength
+        }
+        // A CD: the tray pulls in with a clunk, the disc spins up with a rising whine
+        // and the laser focuses with a couple of ticks; a seek is a quick servo buzz.
+        if next.cdColor > 0 {
+            if next.cdTrayLoads != wasTray && next.cdTrayLoads != 0 {
+                thumpAmplitude = 0.07
+                thumpDecay = Float(exp(-1 / (0.03 * sampleRate)))
+                thumpPhase = 0
+                trigger(amplitude: 0.09, decayMs: 4, pan: 0)
+            }
+            if next.cdSpinUps != wasSpins && next.cdSpinUps != 0 {
+                spinLength = Int(1.1 * sampleRate); spinRemaining = spinLength
+                trigger(amplitude: 0.02, decayMs: 0.8, pan: 0.1)
+            }
+            if next.cdSeeks != wasSeeks && next.cdSeeks != 0 {
+                seekLength = Int(0.14 * sampleRate); seekRemaining = seekLength
+                trigger(amplitude: 0.015, decayMs: 0.6, pan: -0.1)
+            }
         }
         // The arm lifting when a record stops.
         if next.needleDrop && wasOn && !next.noiseOn && next.vinylColor > 0 {
@@ -1158,6 +1305,9 @@ final class AnalogDSP {
         let motorStep = 2 * Double.pi * 175 / sampleRate
         let printDelay = Int(1.2 * sampleRate)
         let crossDelay = Int(7.3 * sampleRate)
+        // A scratched disc errs this often: up to one a second at 100 %.
+        let errorChance = p.cdScratches * 0.6 / Float(sampleRate)
+        let spindleStep = 2 * Double.pi * 1_250 / sampleRate
         let chirpChance = p.squeal * 0.08 / Float(sampleRate)
         let surfaceBoost: Float = p.shellac ? 1.7 : 1
         let width = p.shellac ? 0 : p.stereoWidth
@@ -1290,6 +1440,66 @@ final class AnalogDSP {
                 }
                 let g = 1 + 0.17 * p.trackWander * Float(wander)
                 l *= g; r *= g
+            }
+            // Compact Disc: the converter, Mega Bass, undecoded emphasis, and errors.
+            if p.cdColor > 0 {
+                if p.cdConverter != .modern {
+                    if p.cdConverter == .philips14 {
+                        // 14 bits without dither: a grainy quantisation in quiet passages.
+                        let step: Float = 2 / 16_384
+                        l = (l / step).rounded() * step; r = (r / step).rounded() * step
+                    }
+                    // A steep analogue brick-wall filter just under 20 kHz, ringing a little.
+                    l = cdFilter.2.process(cdFilter.0.process(l)); r = cdFilter.3.process(cdFilter.1.process(r))
+                }
+                if p.cdPreEmphasis { l = emphasis.0.process(l); r = emphasis.1.process(r) }
+                if p.cdMegaBass {
+                    l = megaBass.0.process(l); r = megaBass.1.process(r)
+                    l = tanhf(l * 0.9) / 0.9; r = tanhf(r * 0.9) / 0.9
+                }
+                if cdError == .none, p.cdScratches > 0, noiseEnvelope > 0.5, historyCount > Int(0.3 * fs),
+                   noise.unit() < errorChance {
+                    let u = noise.unit()
+                    if p.cdAntiSkip {
+                        cdError = .dropout
+                        errorTotal = Int((0.01 + 0.03 * Double(noise.unit())) * fs)
+                    } else if u < 0.6 {
+                        // The laser jumps back a moment and repeats it.
+                        cdError = .stutter
+                        stutterLength = max(64, Int((0.04 + 0.11 * Double(noise.unit())) * fs))
+                        stutterStart = (historyWrite - 1 - stutterLength) & historyMask
+                        stutterPosition = 0
+                        errorTotal = stutterLength * (1 + Int(noise.unit() * 3.99))
+                    } else {
+                        cdError = .glitch
+                        holdEvery = 6 + Int(noise.unit() * 26)
+                        holdCounter = 0
+                        errorTotal = Int((0.03 + 0.06 * Double(noise.unit())) * fs)
+                        trigger(amplitude: 0.03, decayMs: 0.4, pan: noise.bipolar())
+                    }
+                    errorRemaining = errorTotal
+                }
+                if errorRemaining > 0 {
+                    switch cdError {
+                    case .stutter:
+                        let index = (stutterStart + stutterPosition % stutterLength) & historyMask
+                        l = historyL[index]; r = historyR[index]
+                        stutterPosition += 1
+                    case .glitch:
+                        if holdCounter == 0 { heldL = l; heldR = r }
+                        holdCounter = (holdCounter + 1) % holdEvery
+                        l = heldL; r = heldR
+                    case .dropout:
+                        // Out and back in over 2 ms each.
+                        let edge = Float(min(errorTotal - errorRemaining, errorRemaining)) / Float(0.002 * fs)
+                        let g = 1 - min(1, edge)
+                        l *= g; r *= g
+                    case .none:
+                        break
+                    }
+                    errorRemaining -= 1
+                    if errorRemaining == 0 { cdError = .none }
+                }
             }
             if p.noiseReduction != .off {
                 musicLevel += (min(1, abs(l) + abs(r)) - musicLevel) * musicLevelCoefficient
@@ -1436,6 +1646,16 @@ final class AnalogDSP {
                         chirpLevel *= chirpDecay
                     }
                 }
+                if p.cdDrive > 0, p.cdColor > 0 {
+                    // The spindle's whine wavers with the disc's speed; the servo hisses.
+                    spindlePhase += spindleStep * (1 + 0.01 * sin(rotationPhase * 2 * Double.pi))
+                    if spindlePhase > 2 * Double.pi { spindlePhase -= 2 * Double.pi }
+                    rotationPhase += 3.5 / fs
+                    if rotationPhase >= 1 { rotationPhase -= 1 }
+                    let whine = Float(sin(spindlePhase)) * 0.0007
+                    let servo = servoBand.process(noise.gaussian()) * 0.0012
+                    nl += (whine + servo) * p.cdDrive; nr += (whine * 0.9 + servo) * p.cdDrive
+                }
                 if p.hum > 0 {
                     // A ground loop: the mains note and its first harmonics, quietly.
                     humPhase += humStep
@@ -1468,6 +1688,26 @@ final class AnalogDSP {
             if scratch.amplitude > 0.00001 {
                 let s = render(&scratch, noise: &scratchNoise)
                 ml += s * scratch.left; mr += s * scratch.right
+            }
+            if spinRemaining > 0 {
+                // Spin-up: the motor's whine rising as the disc comes up to speed.
+                let t = 1 - Double(spinRemaining) / Double(spinLength)
+                spinPhase += 2 * Double.pi * (120 + 1_100 * t * t) / fs
+                if spinPhase > 2 * Double.pi { spinPhase -= 2 * Double.pi }
+                let s = Float(sin(spinPhase) + 0.3 * sin(2 * spinPhase)) * 0.006 * Float(sin(Double.pi * t))
+                ml += s; mr += s
+                // Two focus ticks as the laser finds the disc.
+                if spinRemaining == spinLength / 2 || spinRemaining == spinLength / 2 - Int(0.06 * fs) {
+                    trigger(amplitude: 0.012, decayMs: 0.5, pan: 0.2)
+                }
+                spinRemaining -= 1
+            }
+            if seekRemaining > 0 {
+                // The sled moving and the servo buzzing as the laser seeks.
+                let t = Float(seekRemaining) / Float(seekLength)
+                let buzz = seekBand.process(noise.gaussian()) * 0.012 * t * (1 - t) * 4
+                ml += buzz; mr += buzz * 0.85
+                seekRemaining -= 1
             }
             if thumpAmplitude > 0.00001 {
                 thumpPhase += Float(2 * Double.pi * 48 / fs)

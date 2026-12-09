@@ -179,7 +179,17 @@ length, so a program change can cut a song in two: the foil splice ticks, the he
 with a ka-chunk and the music drops out a moment. It hisses more and sounds duller than
 a cassette (3¾ ips on a quarter of the tape's width), the neighbouring program bleeds
 through faintly, the head wanders between tracks, and the pinch roller chirps now and
-then; each has its own slider. Click the record or cassette button in the
+then; each has its own slider.
+
+**Compact Disc.** A clean disc plays bit-perfect, so a CD's effects are the player around
+it: the tray pulling in and the disc spinning up with a rising whine and the laser's focus
+ticks, a servo buzz as the laser seeks when you skip or jump, and the spindle's faint
+whine underneath. **Disc Scratches** makes it skip: the laser jumps back and repeats a
+moment, or the player conceals what it can't read with a brief glitch; a portable
+player's **anti-skip** memory turns those into short dropouts. Presets run from Pristine
+to Coaster. The **Converter** can be a first-generation 14-bit one or an early 16-bit
+player's steep filter, **Mega Bass** is the Discman's bass boost, and **Undecoded
+pre-emphasis** is an early disc on a player that never de-emphasised it. Click the record or cassette button in the
 player for the speed selector, pitch, intensity and condition presets.
 
 The noise, clicks, scratching and hiss all follow the volume control, at the same level

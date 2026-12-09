@@ -28,8 +28,16 @@ final class PlayerEngine: ObservableObject {
             if isPlaying && !oldValue {
                 runoutTask?.cancel(); runoutTask = nil
                 if runningOut { runningOut = false }
+                if currentMedia == .cd {
+                    // The disc goes in (a new one) and spins up; a player paused briefly keeps
+                    // the disc turning, so only after a while does it spin up again.
+                    let newDisc = currentAlbumID != cdLoadedAlbum
+                    if newDisc { cdLoadedAlbum = currentAlbumID; cdTrayLoads += 1 }
+                    if newDisc || cdPausedAt.map({ Date().timeIntervalSince($0) > 15 }) ?? true { cdSpinUps += 1 }
+                }
                 if skipSpinUp { skipSpinUp = false } else if !braking { runMotor(starting: true) }
             }
+            if !isPlaying && oldValue { cdPausedAt = Date() }
             refreshAnalogFX()
         }
     }
@@ -161,7 +169,8 @@ final class PlayerEngine: ObservableObject {
                                                  scratching: isScratching, recordSpeed: record,
                                                  sidePosition: side.map { ($0.position * 20).rounded() / 20 } ?? 0,
                                                  runningOut: runningOut, sideFlips: sideFlips,
-                                                 programChanges: programChanges)
+                                                 programChanges: programChanges, cdSpinUps: cdSpinUps,
+                                                 cdTrayLoads: cdTrayLoads, cdSeeks: cdSeeks)
         let rate = hasTrack ? analogSettings.transportRate(media: media, recordSpeed: record) : 1
         let status = AnalogFXStatus.make(media: media, settings: analogSettings, parameters: parameters,
                                          hasTrack: hasTrack, audible: !isMuted && volume > 0,
@@ -189,6 +198,10 @@ final class PlayerEngine: ObservableObject {
     private var runoutTask: Task<Void, Never>?
     private var sideFlips = 0
     private var programChanges = 0
+    // A CD player's mechanics: each bump plays the sound once.
+    private var cdSpinUps = 0, cdTrayLoads = 0, cdSeeks = 0
+    private var cdLoadedAlbum: UUID?
+    private var cdPausedAt: Date?
     private var lastProgram: (albumID: UUID, number: Int)?
     /// Program changes aren't detected while the Program button's jump settles.
     private var programSeekUntil = Date.distantPast
@@ -638,6 +651,7 @@ final class PlayerEngine: ObservableObject {
         observeScrobbling()
         scrobbler.seek(to: target)
         currentTime = target
+        if isPlaying && currentMedia == .cd { cdSeeks += 1; refreshAnalogFX() }
         player.seek(to: target)
         updateNowPlayingInfo()
         scheduleSave()
@@ -864,6 +878,11 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func loadCurrent(autoplay: Bool, at start: Double = 0) {
+        // A CD player seeks to the new track (or loads a new disc).
+        if autoplay && isPlaying && currentMedia == .cd {
+            if currentAlbumID != cdLoadedAlbum { cdLoadedAlbum = currentAlbumID; cdTrayLoads += 1; cdSpinUps += 1 } else { cdSeeks += 1 }
+            refreshAnalogFX()
+        }
         cancelWinding()
         if karaokeOverride?.trackID != currentTrackID { karaokeOverride = nil; karaokePlayback = .original }
         failureSkip?.cancel()
