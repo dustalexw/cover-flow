@@ -1,8 +1,8 @@
 <p align="center"><img src="docs/readme-header.png" alt="Cover Flow — Only on macOS; browse your music by its covers" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/dustalexw/cover-flow/releases/tag/v1.8.2"><img src="docs/badge-release.svg" alt="Release v1.8.2"></a>
-  <a href="https://github.com/dustalexw/cover-flow/releases/download/v1.8.2/Cover-Flow-1.8.2-macOS.zip"><img src="docs/badge-download.svg" alt="Download the macOS app"></a>
+  <a href="https://github.com/dustalexw/cover-flow/releases/tag/v1.9.0"><img src="docs/badge-release.svg" alt="Release v1.9.0"></a>
+  <a href="https://github.com/dustalexw/cover-flow/releases/download/v1.9.0/Cover-Flow-1.9.0-macOS.zip"><img src="docs/badge-download.svg" alt="Download the macOS app"></a>
   <a href="#download-the-macos-app"><img src="docs/badge-platform.svg" alt="Platform: macOS 14 or later, Apple silicon and Intel"></a>
 </p>
 
@@ -344,12 +344,46 @@ for a fresh checkout, run `./build-ios.command --project` (iPhone) or
 
 ## Download the macOS app
 
-Download **Cover-Flow-1.8.2-macOS.zip** from the
-[1.8.2 release](https://github.com/dustalexw/cover-flow/releases/tag/v1.8.2), unzip it, and move
+Download **Cover-Flow-1.9.0-macOS.zip** from the
+[1.9.0 release](https://github.com/dustalexw/cover-flow/releases/tag/v1.9.0), unzip it, and move
 **Cover Flow.app** to Applications. The universal app runs on Apple silicon and Intel Macs
 with macOS 14 or later. Karaoke processing requires Apple silicon and your own
 supported model files for Becruily/UVR; Demucs models download automatically (see Karaoke above). The app is
 ad-hoc signed rather than notarized, so the first time, right-click it and choose **Open**.
+
+## What’s new in 1.9.0
+
+**Turn covers over.** In Cover Flow, press **F**, Option-click the centred cover, or
+click **Flip** to see the back cover and any CD or vinyl disc art, or open it like a
+jewel case with the booklet inside the lid. Back covers, disc art and booklets come
+from your music folders, embedded pictures, the Cover Art Archive, TheAudioDB and
+fanart.tv, and **Find Artwork Online** now has Front, Back, Disc and Booklet tabs.
+
+**Edit Track Info.** Right-click a track in the album panel to edit its title,
+artist, track and disc number, year and genre. Optionally, **Settings › Editing**
+also saves album and track edits into the audio files’ tags, checked before the
+original is replaced. The playing badge on covers is gone; the caption and track
+list still show what’s playing.
+
+**A crisper, smoother visualizer.** Audio comes straight from the output, so motion
+follows the music without lag. Metal styles run at up to 120 Hz, lines are sharp at
+full resolution, dark gradients no longer band, and there are new, more reactive
+psychedelic and spacey styles, including a rebuilt Aurora.
+
+**Vinyl and cassette.** Show albums as a vinyl LP, a cassette or a CD from the new
+toolbar selector, or let Auto choose from the genre tag or decade. Records slide out
+of their jackets and spin while they play, and you can grab one and scratch it;
+cassettes turn their reels across the whole album, with Rewind and Fast Forward.
+Optional analog sound adds surface noise, clicks and rumble to vinyl, and hiss, wow
+and flutter to tape (**Settings › Analog Emulation**).
+
+**Keep media organized.** Optionally copy or move imported music into
+`Artist/Album/01 Title` folders under `~/Music/Cover Flow` (or a folder you choose),
+and organize music you imported earlier. Find Lyrics also retries LRCLIB’s brief
+overloads quietly.
+
+**iPhone.** Cover Flow now runs on iPhone too, with its own Xcode project, a
+tabbed layout and a mini-player. See the [mobile guide](iPad/README.md).
 
 ## What’s new in 1.8.2
 
