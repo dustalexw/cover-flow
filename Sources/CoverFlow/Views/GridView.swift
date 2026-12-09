@@ -212,6 +212,18 @@ struct AlbumContextMenu: View {
             }
             .disabled(library.importProgress != nil)
         }
+        if selectionAlbums.contains(where: { !$0.isDemo }) {
+            Button(selectionAlbums.count > 1 ? "Fix Album Artists for \(selectionAlbums.count) Albums…" : "Fix Album Artist…") {
+                state.albumArtistFix = AlbumArtistFixRequest(albumIDs: Set(selectionAlbums.map(\.id)))
+            }
+            .disabled(library.importProgress != nil)
+        }
+        if selectionAlbums.count > 1 {
+            Button("Merge \(selectionAlbums.count) Albums…") {
+                state.mergeAlbums = MergeAlbumsRequest(albumIDs: selectionAlbums.map(\.id))
+            }
+            .disabled(library.importProgress != nil)
+        }
         Divider()
         Button(selectionAlbums.count > 1 ? "Remove \(selectionAlbums.count) Albums…" : "Remove from Collection…", role: .destructive) {
             if selectionAlbums.count > 1 { state.selectedAlbumRemoval = selectionAlbums.map(\.id) }

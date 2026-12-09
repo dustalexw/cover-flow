@@ -44,6 +44,35 @@ keeps its `/12`), and untouched files aren't rewritten. Each file is edited as a
 that replaces it only after the new tags are read back and checked; artwork and other
 tags are kept. Off by default; with it off, edits stay in Cover Flow's library.
 
+## Fix album artists and merge albums (macOS)
+
+**File › Fix Album Artists…** (or **Fix Album Artist…** on an album's or a selection's
+context menu) checks the album artist of every album, or just the selected ones, and
+lists what it would change, each with a tick box and an editable name:
+
+- **Missing tags**: filled in from the tracks. An album whose tracks are all by one
+  artist, some with guests ("Drake feat. Rihanna"), gets that artist instead of showing
+  as Various Artists; a real compilation gets Various Artists.
+- **Tracks that disagree**: the tracks get the album artist most of them already have.
+- **Different spellings**: "the beatles" becomes the "The Beatles" the rest of your
+  collection uses.
+- An album whose artist you typed in Edit Album Info keeps it, and its tags follow it.
+
+It also lists **albums that look like one**: the same title apart from a "Disc 2" style
+suffix, by the same artist or in the same folder (for example tracks split off because
+only some had an album artist tag). Numbered discs and same-folder splits are ticked;
+other same-title matches are offered unticked. **Also write the album artist into the
+audio files** (on by default) writes the `ALBUMARTIST` tag, through the same safe copy
+as Edit Album Info, so other apps group the albums the same way.
+
+To merge albums yourself, select two or more (⌘-click in Cover Flow or the grid) and
+choose **Merge N Albums…** from the context menu, **Merge…** in the selection bar, or
+**File › Merge Selected Albums…**. Pick the title, the album artist, whose artwork (and
+colours and scene) to keep, and whether each album becomes its own disc, in the order
+shown. Back covers, disc art, spines and logos the kept album lacks come along from the
+others. Tracks imported later that would have joined a merged-away album join the merged
+one.
+
 ## Back covers and disc art (macOS)
 
 In Cover Flow, press **F**, Option-click the centred cover, or click **Flip** under it to

@@ -30,6 +30,9 @@ struct Album: Identifiable, Codable, Hashable {
     let id: UUID
     /// The key tracks are grouped by at import time. Stays stable when the user edits the display fields.
     var groupKey: String
+    /// Group keys of albums merged into this one, so tracks imported later that would
+    /// have joined them join this album instead. Optional so older libraries decode.
+    var mergedGroupKeys: [String]? = nil
     var title: String
     var artist: String
     var year: Int?
