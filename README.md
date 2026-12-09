@@ -1,8 +1,8 @@
 <p align="center"><img src="docs/readme-header.png" alt="Cover Flow — Only on macOS; browse your music by its covers" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/dustalexw/cover-flow/releases/tag/v1.9.0"><img src="docs/badge-release.svg" alt="Release v1.9.0"></a>
-  <a href="https://github.com/dustalexw/cover-flow/releases/download/v1.9.0/Cover-Flow-1.9.0-macOS.zip"><img src="docs/badge-download.svg" alt="Download the macOS app"></a>
+  <a href="https://github.com/dustalexw/cover-flow/releases/tag/v2.0.0"><img src="docs/badge-release.svg" alt="Release v2.0.0"></a>
+  <a href="https://github.com/dustalexw/cover-flow/releases/download/v2.0.0/Cover-Flow-2.0.0-macOS.zip"><img src="docs/badge-download.svg" alt="Download the macOS app"></a>
   <a href="#download-the-macos-app"><img src="docs/badge-platform.svg" alt="Platform: macOS 14 or later, Apple silicon and Intel"></a>
 </p>
 
@@ -344,14 +344,41 @@ for a fresh checkout, run `./build-ios.command --project` (iPhone) or
 
 ## Download the macOS app
 
-Download **Cover-Flow-1.9.0-macOS.zip** from the
-[1.9.0 release](https://github.com/dustalexw/cover-flow/releases/tag/v1.9.0), unzip it, and move
+Download **Cover-Flow-2.0.0-macOS.zip** from the
+[2.0.0 release](https://github.com/dustalexw/cover-flow/releases/tag/v2.0.0), unzip it, and move
 **Cover Flow.app** to Applications. The universal app runs on Apple silicon and Intel Macs
 with macOS 14 or later. Karaoke processing requires Apple silicon and your own
 supported model files for Becruily/UVR; Demucs models download automatically (see Karaoke above). The app is
 ad-hoc signed rather than notarized, so the first time, right-click it and choose **Open**.
 
-## What’s new in 1.9.0
+## What’s new in 2.0.0
+
+**Analog media, for real.** Vinyl, cassette and now **8-track** play with a much
+richer analog sound: record and tape condition presets, rumble, crackle, warp, groove
+wear, cartridge choice and 78 RPM shellac for records; Dolby B/C, flutter,
+saturation, dropouts, azimuth error, tape age and print-through for tapes; mains hum
+for both. Records have their own speed with a pitch fader, spin up on Play and brake
+on Pause, run into the locked groove at the end, and cassettes auto-reverse with a
+clunk. 8-tracks show the cartridge, its four programs and a Program button. Noise now
+follows the volume exactly, and the record or cassette button beside the volume
+opens quick controls.
+
+**Cover Flow themes and a Spines view.** Pick a theme from the palette button,
+**View › Cover Flow Theme** or **T**: Responsive colours from the centred album,
+six colour themes, or collection themes where your records stand on a shelf. The new
+**Spines** view (⌘6) shows the collection as album spines on shelves.
+
+**Spines, lettering and logos.** Find Artwork Online finds vinyl, cassette and
+8-track edition artwork and spine scans. **Cover Lettering** (⇧⌘K) sets the title
+and artist in the font that matches the cover, and you can use artist and album
+logos in place of the names.
+
+**Seamless immersive scenes.** Scene: Extend now continues the cover outward without
+repeated tiles, with a slow drifting glow, optional FLUX.2 painting on Apple silicon,
+Blend Cover into Scene, Retry Scene and Describe Scene….
+
+**Steadier playback.** Cover Flow no longer freezes when a sound output (such as a
+monitor waking from sleep) refuses to start; it reports it and moves on.
 
 **Turn covers over.** In Cover Flow, press **F**, Option-click the centred cover, or
 click **Flip** to see the back cover and any CD or vinyl disc art, or open it like a
