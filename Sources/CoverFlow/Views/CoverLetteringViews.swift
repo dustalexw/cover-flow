@@ -534,5 +534,13 @@ struct LogoPickerSheets: ViewModifier {
                                  set: { state.autoArtwork = $0 })) { request in
                 AutoArtworkView(request: request).environmentObject(library)
             }
+            .sheet(item: Binding(get: { active ? state.albumArtistFix : nil },
+                                 set: { state.albumArtistFix = $0 })) { request in
+                AlbumArtistFixView(request: request).environmentObject(library).environmentObject(state)
+            }
+            .sheet(item: Binding(get: { active ? state.mergeAlbums : nil },
+                                 set: { state.mergeAlbums = $0 })) { request in
+                MergeAlbumsView(request: request).environmentObject(library).environmentObject(state)
+            }
     }
 }

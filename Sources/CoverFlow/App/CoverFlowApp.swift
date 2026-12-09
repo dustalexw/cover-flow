@@ -30,6 +30,10 @@ final class AppState: ObservableObject {
     @Published var albumLogoAlbum: IDRef?
     /// Albums Find Artwork Automatically is being set up for.
     @Published var autoArtwork: AutoArtworkRequest?
+    /// Albums Fix Album Artists is reviewing.
+    @Published var albumArtistFix: AlbumArtistFixRequest?
+    /// Albums chosen to be merged into one.
+    @Published var mergeAlbums: MergeAlbumsRequest?
     /// The saved spine being cropped again.
     @Published var spineCrop: SpineCropRequest?
     @Published var showQueue: Bool {
@@ -223,6 +227,14 @@ struct AppCommands: Commands {
                 state.autoArtwork = AutoArtworkRequest(albumIDs: ids)
             }
             .disabled(library.importProgress != nil || library.albums.allSatisfy { $0.isDemo })
+            Button(state.selection.ids.isEmpty ? "Fix Album Artists…" : "Fix Album Artists for Selection…") {
+                state.albumArtistFix = AlbumArtistFixRequest(albumIDs: state.selection.ids.isEmpty ? nil : state.selection.ids)
+            }
+            .disabled(library.importProgress != nil || library.albums.allSatisfy { $0.isDemo })
+            Button("Merge Selected Albums…") {
+                state.mergeAlbums = MergeAlbumsRequest(albumIDs: library.albums.map(\.id).filter { state.selection.ids.contains($0) })
+            }
+            .disabled(state.selection.ids.count < 2 || library.importProgress != nil)
             Divider()
             Button(library.hasDemoContent ? "Rebuild Demo Collection" : "Add Demo Collection") { library.addDemoCollection() }
             if library.hasDemoContent {

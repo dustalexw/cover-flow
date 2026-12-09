@@ -366,7 +366,7 @@ final class LibraryStore: ObservableObject {
         tracks[track.id] = track
 
         let albumID: UUID
-        if let idx = albums.firstIndex(where: { $0.groupKey == groupKey }) {
+        if let idx = albums.firstIndex(where: { $0.groupKey == groupKey || $0.mergedGroupKeys?.contains(groupKey) == true }) {
             albums[idx].trackIDs.append(track.id)
             if albums[idx].year == nil { albums[idx].year = meta.year }
             if albums[idx].genre == nil { albums[idx].genre = meta.genre }
@@ -874,6 +874,155 @@ final class LibraryStore: ObservableObject {
         Self.put("DATE", t.year.map(String.init), was: old.year.map(String.init), into: &fields)
         Self.put("GENRE", t.genre, was: old.genre, into: &fields)
         saveTagsToFiles([(t.fileURL, fields)])
+    }
+
+    // MARK: Fix Album Artists and merging albums
+
+    /// What Fix Album Artists would change among the given albums (all when nil).
+    func albumArtistReview(_ ids: Set<UUID>?) -> (fixes: [AlbumArtistFixer.Fix], merges: [AlbumArtistFixer.MergeSuggestion]) {
+        let scope = ids.map { set in albums.filter { set.contains($0.id) } } ?? albums
+        return (AlbumArtistFixer.fixes(for: scope, allAlbums: albums, tracks: tracks),
+                AlbumArtistFixer.mergeSuggestions(for: scope, tracks: tracks))
+    }
+
+    /// Sets each album's artist and its tracks' album artist to the fix's proposal, and
+    /// writes the album artist tag into the audio files when asked.
+    func applyAlbumArtistFixes(_ fixes: [AlbumArtistFixer.Fix], writeToFiles: Bool) {
+        var changes: [(url: URL, fields: [String: String])] = []
+        var fixed = 0
+        for fix in fixes {
+            guard let i = albumIndex[fix.albumID], let artist = fix.proposedArtist.nonEmpty else { continue }
+            albums[i].artist = artist
+            for id in albums[i].trackIDs {
+                guard var t = tracks[id], t.albumArtist != artist else { continue }
+                let old = t.albumArtist
+                t.albumArtist = artist
+                tracks[id] = t
+                if writeToFiles && !t.isDemo {
+                    var fields: [String: String] = [:]
+                    Self.put("ALBUMARTIST", artist, was: old, into: &fields)
+                    changes.append((t.fileURL, fields))
+                }
+            }
+            finalizeAlbum(fix.albumID)
+            fixed += 1
+        }
+        guard fixed > 0 else { return }
+        rebuildIndex()
+        saveNow()
+        notice = fixed == 1 ? "Fixed the album artist of 1 album." : "Fixed the album artist of \(fixed) albums."
+        saveTagsToFiles(changes)
+    }
+
+    /// Merges albums into `targetID` (one of `ids`), which keeps its artwork, colours and
+    /// scene; art the others have and it lacks is kept too. `ids` is the order the parts are
+    /// appended in, and with `separateDiscs` each part becomes the next disc(s).
+    /// Returns the merged album's id, or nil when there was nothing to merge.
+    @discardableResult
+    func mergeAlbums(_ ids: [UUID], into targetID: UUID, title: String, artist: String,
+                     separateDiscs: Bool, writeToFiles: Bool) -> UUID? {
+        var seen = Set<UUID>()
+        let parts = ids.filter { seen.insert($0).inserted }.compactMap { album($0) }
+        guard parts.count > 1, let ti = albumIndex[targetID], parts.contains(where: { $0.id == targetID }) else { return nil }
+        let newTitle = title.nonEmpty ?? albums[ti].title
+        let newArtist = artist.nonEmpty ?? albums[ti].artist
+        var target = albums[ti]
+        let oldTracks = Dictionary(uniqueKeysWithValues: parts.flatMap { tracks(of: $0) }.map { ($0.id, $0) })
+
+        var discOffset = 0
+        var trackIDs: [UUID] = []
+        var dropImages: [AlbumImage] = []
+        // Disc art is added part by part below, so it can be renumbered with its tracks.
+        var extra = (target.extraImages ?? []).filter { $0.kind != .disc }
+        var format = target.formatImages ?? [], spines = target.spineImages ?? []
+        func has(_ list: [AlbumImage], _ image: AlbumImage) -> Bool {
+            list.contains { $0.kind == image.kind && $0.format == image.format && ($0.kind != .disc || $0.disc == image.disc) }
+        }
+        for part in parts {
+            let list = tracks(of: part)
+            let discs = list.map { max(1, $0.discNumber ?? 1) }
+            for track in list {
+                guard var t = tracks[track.id] else { continue }
+                if separateDiscs { t.discNumber = discOffset + max(1, track.discNumber ?? 1) }
+                t.albumTitle = newTitle
+                t.albumArtist = newArtist
+                tracks[t.id] = t
+            }
+            trackIDs += part.trackIDs
+            if part.id == targetID {
+                for var image in (part.extraImages ?? []) where image.kind == .disc {
+                    if separateDiscs { image.disc = discOffset + (image.disc ?? 1) }
+                    // The kept album's own art wins over a part merged in before it.
+                    if let k = extra.firstIndex(where: { $0.kind == .disc && $0.disc == image.disc }) {
+                        dropImages.append(extra[k]); extra[k] = image
+                    } else { extra.append(image) }
+                }
+            } else {
+                // Art the merged album doesn't have yet comes along; the rest is deleted.
+                let hadBooklet = extra.contains { $0.kind == .booklet }
+                for var image in part.extraImages ?? [] {
+                    if separateDiscs && image.kind == .disc { image.disc = discOffset + (image.disc ?? 1) }
+                    let wanted = image.kind == .booklet ? !hadBooklet : !has(extra, image)
+                    if wanted { extra.append(image) } else { dropImages.append(image) }
+                }
+                for image in part.formatImages ?? [] {
+                    if !has(format, image) { format.append(image) } else { dropImages.append(image) }
+                }
+                for image in part.spineImages ?? [] {
+                    if !has(spines, image) { spines.append(image) } else { dropImages.append(image) }
+                }
+                if target.artworkFile == nil, let file = part.artworkFile {
+                    target.artworkFile = file
+                    target.artworkPixelWidth = part.artworkPixelWidth
+                    target.artworkPixelHeight = part.artworkPixelHeight
+                    target.tintHex = part.tintHex
+                    target.artworkVersion += 1
+                } else {
+                    artwork.remove(file: part.artworkFile)
+                }
+                if target.artistLogo == nil, let logo = part.artistLogo { target.artistLogo = logo } else if let logo = part.artistLogo { dropImages.append(logo) }
+                if target.albumLogo == nil, let logo = part.albumLogo { target.albumLogo = logo } else if let logo = part.albumLogo { dropImages.append(logo) }
+                target.mergedGroupKeys = (target.mergedGroupKeys ?? []) + [part.groupKey] + (part.mergedGroupKeys ?? [])
+                target.year = target.year ?? part.year
+                target.genre = target.genre ?? part.genre
+                target.dateAdded = min(target.dateAdded, part.dateAdded)
+                if let played = part.lastPlayed { target.lastPlayed = max(target.lastPlayed ?? played, played) }
+            }
+            discOffset += discs.max() ?? 1
+        }
+        target.trackIDs = trackIDs
+        target.extraImages = extra.isEmpty ? nil : extra
+        target.formatImages = format.isEmpty ? nil : format
+        target.spineImages = spines.isEmpty ? nil : spines
+        target.title = newTitle
+        target.artist = newArtist
+        target.userEdited = true
+        target.missingMetadata = false
+        target.isDemo = parts.allSatisfy(\.isDemo)
+        artwork.removeExtras(dropImages)
+
+        let removed = Set(parts.map(\.id)).subtracting([targetID])
+        albums[ti] = target
+        albums.removeAll { removed.contains($0.id) }
+        rebuildIndex()
+        finalizeAlbum(targetID)
+        saveNow()
+        notice = "Merged \(parts.count) albums into “\(newTitle)”."
+
+        guard writeToFiles else { return targetID }
+        var changes: [(url: URL, fields: [String: String])] = []
+        for track in tracks(of: target) where !track.isDemo {
+            let old = oldTracks[track.id]
+            var fields: [String: String] = [:]
+            if track.albumTitle != old?.albumTitle { Self.put("ALBUM", track.albumTitle, was: old?.albumTitle, into: &fields) }
+            if track.albumArtist != old?.albumArtist { Self.put("ALBUMARTIST", track.albumArtist, was: old?.albumArtist, into: &fields) }
+            if track.discNumber != old?.discNumber {
+                Self.put("DISCNUMBER", track.discNumber.map(String.init), was: old?.discNumber.map(String.init), into: &fields)
+            }
+            changes.append((track.fileURL, fields))
+        }
+        saveTagsToFiles(changes)
+        return targetID
     }
 
     func chooseReplacementArtwork(for id: UUID) {
