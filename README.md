@@ -409,9 +409,6 @@ and flutter to tape (**Settings › Analog Emulation**).
 and organize music you imported earlier. Find Lyrics also retries LRCLIB’s brief
 overloads quietly.
 
-**iPhone.** Cover Flow now runs on iPhone too, with its own Xcode project, a
-tabbed layout and a mini-player. See the [mobile guide](iPad/README.md).
-
 ## What’s new in 1.8.2
 
 **Immersive scene choices.** Choose Extend, Subtle or Ornate from the Scene menu
