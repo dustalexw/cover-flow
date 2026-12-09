@@ -117,11 +117,26 @@ struct AlbumAppearance: Codable, Hashable {
     /// Immersive choices are independent of the album panel. Nil preserves the
     /// previous lightweight extension unless panel refinement was already enabled.
     var immersiveRefinementStyle: SceneRefinementStyle?
+    /// Paint the album panel's scene with FLUX.2 outpainting (when this Mac can).
+    var paintsScene: Bool?
+    /// Bumped by Retry Scene in the immersive view, for a fresh scene there.
+    var immersiveVariation: Int?
+    /// The person's own description of the scene, used when FLUX.2 paints it.
+    var scenePrompt: String?
+    var paintsWithFlux: Bool { paintsScene ?? false }
+    /// The custom description, or nil when it is empty.
+    var customScenePrompt: String? {
+        let trimmed = scenePrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
     var immersiveStyle: SceneRefinementStyle { immersiveRefinementStyle ?? .extend }
     var immersiveRequestedRefinement: SceneRefinementStyle? {
         immersiveRefinementStyle ?? (refinesScene ? .extend : nil)
     }
-    var immersiveKey: String { key + "|immersive-" + (immersiveRequestedRefinement?.rawValue ?? "none") }
+    var immersiveKey: String {
+        key + "|immersive-" + (immersiveRequestedRefinement?.rawValue ?? "none")
+            + (immersiveVariation.map { "|retry\($0)" } ?? "")
+    }
 
     var strength: Double { sceneStrength.isFinite ? min(1, max(0, sceneStrength)) : 0.55 }
     var refinesScene: Bool { sceneRefinement ?? false }
@@ -130,6 +145,7 @@ struct AlbumAppearance: Codable, Hashable {
     var requestedRefinement: SceneRefinementStyle? { refinesScene ? style : nil }
     var key: String {
         "\(backgroundHex ?? "auto")|\(textHex ?? "auto")|\(accentHex ?? "auto")|\(sceneEnabled)|\(strength)|\(sceneVariation)|\(requestedRefinement?.rawValue ?? "none")"
+            + (paintsWithFlux ? "|flux" : "") + (customScenePrompt.map { "|prompt\($0.stableHash)" } ?? "")
     }
 }
 

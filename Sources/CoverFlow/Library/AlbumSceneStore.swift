@@ -106,7 +106,7 @@ actor AlbumSceneStore {
         // switching refinement off and on again doesn't discard them.
         let siblings = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for old in siblings where old.lastPathComponent.hasPrefix(album.id.uuidString + "-") && old != destination
-            && !old.lastPathComponent.contains("-immersive-")
+            && !old.lastPathComponent.contains("-immersive-") && !old.lastPathComponent.contains("-panel-flux")
             && old.lastPathComponent.contains(Self.refinedMarker) == (refinement != nil) {
             try? FileManager.default.removeItem(at: old)
         }
@@ -115,7 +115,7 @@ actor AlbumSceneStore {
 
     static func immersiveKey(for album: Album, layout: ImmersiveSceneLayout) -> String {
         let style = album.panelAppearance.immersiveRequestedRefinement?.rawValue ?? "base"
-        return "\(album.artworkKey)-immersive-v3-\(style)-\(layout.key)-\(album.panelAppearance.immersiveKey.stableHash)"
+        return "\(album.artworkKey)-immersive-v4-\(style)-\(layout.key)-\(album.panelAppearance.immersiveKey.stableHash)"
     }
 
     func immersiveScene(for album: Album, layout: ImmersiveSceneLayout) async -> CGImage? {
@@ -131,12 +131,16 @@ actor AlbumSceneStore {
         }
         let sourceURL = artworkDirectory.appendingPathComponent(file)
         let work = Task.detached(priority: .userInitiated) { () -> SceneRefinementOutcome in
-            guard let cover = Self.thumbnail(sourceURL),
-                  let base = AlbumSceneGenerator.generate(from: cover, seed: key.stableHash,
-                    size: layout.size, coverFrame: layout.cover, extensionTexture: 0.28) else { return .failed("The artwork scene couldn’t be prepared.") }
+            // Streams the cover's own edges outward rather than pasting patches of it,
+            // which looked clone-stamped on detailed covers.
+            guard let cover = Self.thumbnail(sourceURL, maxPixelSize: 1600),
+                  let base = ImmersiveSceneGenerator.generate(from: cover, size: layout.size,
+                    coverFrame: layout.cover, seed: key.stableHash) else { return .failed("The artwork scene couldn’t be prepared.") }
             if !Task.isCancelled, let style = settings.immersiveRequestedRefinement, AlbumSceneRefiner.isAvailable {
+                // The streamed scene is already a continuation of the cover, so it isn't
+                // replaced by mirrored copies of the cover before refinement.
                 let result = await AlbumSceneRefiner.shared.refine(base, cover: layout.cover,
-                    seed: key.stableHash, style: style)
+                    seed: key.stableHash, style: style, echoesCover: false)
                 if case .refined = result { return result }
             }
             return .refined(base)
@@ -153,23 +157,121 @@ actor AlbumSceneStore {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         // Keep one layout per style, so switching styles reuses saved scenes
         // while resizing or replacing artwork cannot grow the cache indefinitely.
-        let styleMarker = "-immersive-v3-" + (settings.immersiveRequestedRefinement?.rawValue ?? "base") + "-"
+        let styleMarker = "-immersive-v4-" + (settings.immersiveRequestedRefinement?.rawValue ?? "base") + "-"
         for old in files where old.lastPathComponent.hasPrefix(album.id.uuidString + "-")
             && old.lastPathComponent.contains("-immersive-") && old.lastPathComponent != destination.lastPathComponent {
             let name = old.lastPathComponent
-            if !name.hasPrefix(album.artworkKey + "-") || !name.contains("-immersive-v3-") || name.contains(styleMarker) {
+            // Painted scenes are kept until the artwork changes; paintedScene prunes their layouts.
+            if name.contains("-immersive-flux") {
+                if !name.hasPrefix(album.artworkKey + "-") { try? FileManager.default.removeItem(at: old) }
+                continue
+            }
+            if !name.hasPrefix(album.artworkKey + "-") || !name.contains("-immersive-v4-") || name.contains(styleMarker) {
                 try? FileManager.default.removeItem(at: old)
             }
         }
         return image
     }
 
-    private static func thumbnail(_ url: URL) -> CGImage? {
+    static func paintedKey(for album: Album, layout: ImmersiveSceneLayout) -> String {
+        let settings = album.panelAppearance
+        return "\(album.artworkKey)-immersive-flux1-\(settings.immersiveVariation ?? 0)-"
+            + "\(settings.customScenePrompt?.stableHash ?? 0)-\(layout.key)"
+    }
+
+    static func paintedPanelKey(for album: Album, variation: Int, prompt: String?) -> String {
+        "\(album.artworkKey)-panel-flux1-\(variation)-\(prompt?.stableHash ?? 0)"
+    }
+
+    private func saved(_ key: String) -> CGImage? {
+        if let image = images[key] { remember(image, key: key); return image }
+        let file = directory.appendingPathComponent(key + ".png")
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        remember(image, key: key)
+        return image
+    }
+
+    /// A saved FLUX-painted immersive scene for this layout, without painting one.
+    func savedPaintedScene(for album: Album, layout: ImmersiveSceneLayout) -> CGImage? {
+        saved(Self.paintedKey(for: album, layout: layout))
+    }
+
+    /// The immersive scene painted by FLUX.2 outpainting, which takes one to a few
+    /// minutes the first time and is then saved. Painting continues even if the
+    /// caller stops waiting, so a scene being painted is still saved; only a newer
+    /// request replaces one that hasn't started yet. Nil when FLUX isn't available.
+    func paintedScene(for album: Album, layout: ImmersiveSceneLayout) async -> CGImage? {
+        await painted(album: album, key: Self.paintedKey(for: album, layout: layout), marker: "-immersive-flux",
+                      custom: album.panelAppearance.customScenePrompt, wait: true) { _ in layout }
+    }
+
+    /// The album panel's scene painted by FLUX.2, with the cover where panel scenes
+    /// keep it. With `wait: false` an unpainted scene starts painting in the
+    /// background and nil is returned at once, so opening an album never waits.
+    /// `prompt` is the person's scene description (nil for the automatic one).
+    func paintedPanelScene(for album: Album, variation: Int, prompt: String?, wait: Bool) async -> CGImage? {
+        await painted(album: album, key: Self.paintedPanelKey(for: album, variation: variation, prompt: prompt),
+                      marker: "-panel-flux", custom: prompt, wait: wait) { cover in
+            ImmersiveSceneLayout(size: AlbumSceneGenerator.canvasSize,
+                                 cover: AlbumSceneGenerator.coverRect(imageWidth: cover.width, imageHeight: cover.height))
+        }
+    }
+
+    private func painted(album: Album, key: String, marker: String, custom: String?, wait: Bool,
+                         layout: @escaping @Sendable (CGImage) -> ImmersiveSceneLayout) async -> CGImage? {
+        guard FluxSceneOutpainter.isSupported, let file = album.artworkFile else { return nil }
+        if let saved = saved(key) { return saved }
+        if let work = pending[key] {
+            guard wait else { return nil }
+            if case .refined(let image) = await work.value { return image }
+            return nil
+        }
+        let sourceURL = artworkDirectory.appendingPathComponent(file)
+        let work = Task.detached(priority: .utility) { () -> SceneRefinementOutcome in
+            guard let cover = Self.thumbnail(sourceURL, maxPixelSize: 1600),
+                  let raster = ScenePixels(image: cover, width: 64, height: 64) else { return .failed("The cover couldn’t be read.") }
+            let colors = SceneColorWords.describe(raster, cover: CGRect(x: 0, y: 0, width: 64, height: 64))
+            let prompt = FluxSceneOutpainter.prompt(for: album, colors: colors, custom: custom)
+            guard let image = await FluxSceneOutpainter.shared.paint(cover: cover, layout: layout(cover),
+                                                                      prompt: prompt, seed: key.stableHash) else {
+                return .failed("FLUX.2 couldn’t paint the scene.")
+            }
+            return .refined(image)
+        }
+        pending[key] = work
+        let finish = Task { () -> CGImage? in
+            let outcome = await work.value
+            return self.store(outcome, key: key, album: album, marker: marker)
+        }
+        guard wait else { return nil }
+        return await finish.value
+    }
+
+    private func store(_ outcome: SceneRefinementOutcome, key: String, album: Album, marker: String) -> CGImage? {
+        pending[key] = nil
+        guard case .refined(let image) = outcome else { return nil }
+        remember(image, key: key)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(key + ".png")
+        if let writer = CGImageDestinationCreateWithURL(destination as CFURL, UTType.png.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(writer, image, nil); CGImageDestinationFinalize(writer)
+        }
+        // Keep one painted scene of each kind per album.
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for old in files where old.lastPathComponent.hasPrefix(album.id.uuidString + "-")
+            && old.lastPathComponent.contains(marker) && old.lastPathComponent != destination.lastPathComponent {
+            try? FileManager.default.removeItem(at: old)
+        }
+        return image
+    }
+
+    private static func thumbnail(_ url: URL, maxPixelSize: Int = 1024) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1024
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ] as CFDictionary)
     }
 

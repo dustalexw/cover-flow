@@ -20,3 +20,5 @@ iPad/build-*/
 
 iPhone/build/
 iPhone/build-*/
+
+.flux2-test/
