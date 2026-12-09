@@ -466,7 +466,7 @@ struct CoverItem: View {
     private var mediaOut: Bool {
         media == .cassette && !look.cased ? flipped : pulledOut != playingHere
     }
-    private var turnedOver: Bool { flipped && (media == .vinyl || look.cased) }
+    private var turnedOver: Bool { flipped && (media == .vinyl || media == .eightTrack || look.cased) }
 
     /// The front (or back) of the case, sleeve or cassette. Compared by value so the
     /// frames of a scroll, which only change shade and shadow, don't rebuild it.
@@ -501,6 +501,17 @@ struct CoverItem: View {
                         .colorMultiply(Color(white: 1 - (scheme == .dark ? 0.4 : 0.22) * shade))
                         .background(Color.black.opacity(0.001))
                         .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)
+                } else if media == .eightTrack {
+                    EightTrackTurning(album: album, size: size, flipped: flipped, reduceMotion: reduceMotion)
+                        .colorMultiply(Color(white: 1 - (scheme == .dark ? 0.4 : 0.22) * shade))
+                        .background(Color.black.opacity(0.001))
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22), radius: 14 * emphasis + 5, y: 8 * emphasis + 3)
+                        .overlay(alignment: .bottom) {
+                            if isPlayingAlbum && emphasis > 0.9 && !flipped {
+                                EightTrackProgramLamps(size: size)
+                                    .offset(y: -size * 0.04)
+                            }
+                        }
                 } else {
                     if turnStyle == .flipWithDiscs || turnStyle == .flipWithSpinningDisc {
                         CoverDiscs(album: album, size: size, out: flipped, reduceMotion: reduceMotion,
@@ -564,6 +575,8 @@ struct CoverSleeve: View, Equatable {
                 CassetteBody(album: album, width: size, shell: look.shell, isPlayingAlbum: false, side: "A", onShelf: true)
                     .equatable()
             }
+        } else if media == .eightTrack {
+            EightTrackTurning(album: album, size: size, flipped: flipped, reduceMotion: reduceMotion)
         } else if turnStyle == .jewelCase {
             JewelCaseView(openness: flipped ? 1 : 0, album: album, size: size, reduceMotion: reduceMotion)
         } else {
@@ -620,6 +633,9 @@ struct AlbumCaption: View {
     private func flipHelp(_ album: Album) -> String {
         if media == .vinyl {
             return isFlipped ? "Show the front of the sleeve (F)" : "Turn the sleeve over to its back (F or Option-click). Right-click to choose this album’s media."
+        }
+        if media == .eightTrack {
+            return isFlipped ? "Show the front of the cartridge (F)" : "Turn the cartridge over to the program listing (F or Option-click). Right-click to choose this album’s media."
         }
         if media == .cassette {
             if !cased { return isFlipped ? "Turn the cassette back to side A (F)" : "Turn the cassette over to side B (F or Option-click). Right-click to choose this album’s media." }
@@ -682,6 +698,9 @@ struct AlbumCaption: View {
                         if media == .cassette && isCurrent {
                             TapeTransportButtons()
                         }
+                        if media == .eightTrack && isCurrent {
+                            EightTrackProgramButton()
+                        }
                         Button(action: onTracks) {
                             Label("Tracks", systemImage: "list.bullet")
                         }
@@ -702,7 +721,7 @@ struct AlbumCaption: View {
                             Button(action: onFlip) {
                                 if media == .cassette && !cased {
                                     Label(isFlipped ? "Side A" : "Side B", systemImage: "rectangle.2.swap")
-                                } else if media == .vinyl || media == .cassette {
+                                } else if media == .vinyl || media == .cassette || media == .eightTrack {
                                     Label(isFlipped ? "Front" : "Flip", systemImage: "rectangle.2.swap")
                                 } else if turnStyle == .jewelCase {
                                     Label(isFlipped ? "Close" : "Open", systemImage: "opticaldisc")
