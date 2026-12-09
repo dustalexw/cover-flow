@@ -37,6 +37,12 @@ final class AlbumViewController: NSObject, ObservableObject, NSWindowDelegate {
         didSet { UserDefaults.standard.set(immersiveScenes, forKey: "albumView.immersiveScenes") }
     }
     @Published var chromeVisible = true
+    /// Immersive: dissolve the cover's edges into the scene and keep it no brighter than it.
+    @Published var blendCover = UserDefaults.standard.bool(forKey: "albumView.blendCover") {
+        didSet { UserDefaults.standard.set(blendCover, forKey: "albumView.blendCover") }
+    }
+    /// How the shown scene's surroundings compare with the cover, measured by the scene view.
+    @Published var coverMatch = CoverBlendMatch()
 
     private var window: NSWindow?
     private var programmaticResize = false

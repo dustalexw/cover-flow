@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 
 struct AudioSource: Equatable, Sendable {
     var index: Int
@@ -20,6 +21,9 @@ final class GaplessAudioPlayer {
     private let outputMixer = AVAudioMixerNode()
     /// Vinyl / cassette emulation between the player's mixer and the output.
     private let analogFX = AnalogFXAudioUnit.makeNode()
+    /// The turntable's speed: after the emulation, so a record played fast or braking
+    /// carries its surface noise and clicks with it, as a real one does.
+    private let varispeed = AVAudioUnitVarispeed()
     private var stemNodes: [AudioStem: AVAudioPlayerNode] = [:]
     private var pump: Task<Void, Never>?
     private var decodingCancellation: PlaybackCancellation?
@@ -35,6 +39,16 @@ final class GaplessAudioPlayer {
     private var ended = false
     private var decodingSource: AudioSource?
     private var configurationObserver: NSObjectProtocol?
+    /// Engine and player-node calls that can wait on the output device (start, play,
+    /// pause, stop, scheduling) run here, in order, and never on the main thread. An
+    /// output that won't start (a monitor's DisplayPort audio just after wake, say)
+    /// holds each of these calls for about ten seconds before failing.
+    private let audioQueue = DispatchQueue(label: "CoverFlow.audio-engine", qos: .userInitiated)
+    /// Main-thread intent: a start has been issued for this generation and not paused since.
+    private var nodeStarted = false
+    /// The generation whose nodes the audio queue has actually started (nil once paused
+    /// or stopped). The clock is read from the node only when it matches.
+    private let liveGeneration = OSAllocatedUnfairLock<UUID?>(initialState: nil)
 
     private struct Segment {
         let id = UUID()
@@ -67,13 +81,16 @@ final class GaplessAudioPlayer {
             stemNodes[stem] = stemNode; engine.attach(stemNode)
             engine.connect(stemNode, to: outputMixer, format: PCMDecoder.outputFormat)
         }
+        engine.attach(varispeed)
+        varispeed.bypass = true
         if let analogFX {
             engine.attach(analogFX.node)
             engine.connect(outputMixer, to: analogFX.node, format: PCMDecoder.outputFormat)
-            engine.connect(analogFX.node, to: engine.mainMixerNode, format: PCMDecoder.outputFormat)
+            engine.connect(analogFX.node, to: varispeed, format: PCMDecoder.outputFormat)
         } else {
-            engine.connect(outputMixer, to: engine.mainMixerNode, format: PCMDecoder.outputFormat)
+            engine.connect(outputMixer, to: varispeed, format: PCMDecoder.outputFormat)
         }
+        engine.connect(varispeed, to: engine.mainMixerNode, format: PCMDecoder.outputFormat)
         let audio = visualizerAudio
         outputMixer.installTap(onBus: 0, bufferSize: 512, format: PCMDecoder.outputFormat) { buffer, _ in
             guard let channels = buffer.floatChannelData, buffer.format.channelCount >= 2 else { return }
@@ -96,7 +113,19 @@ final class GaplessAudioPlayer {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
     }
 
-    private func updateVolume() { outputMixer.outputVolume = isMuted ? 0 : volume }
+    /// Volume is applied after the analog emulation, so vinyl noise, clicks, scratching and
+    /// tape hiss rise and fall with the music, and the emulation always works on the
+    /// music at full level (its saturation and groove distortion don't change with volume).
+    private func updateVolume() { engine.mainMixerNode.outputVolume = isMuted ? 0 : volume }
+
+    /// The platter's (or capstan's) speed, 1 normal, and a level that fades the music in
+    /// and out as it spins up or brakes. Speed changes pitch and tempo together.
+    func setTransport(rate: Float, level: Float = 1) {
+        let r = max(0.25, min(4, rate.isFinite ? rate : 1))
+        varispeed.rate = r
+        varispeed.bypass = abs(r - 1) < 0.0001 && level >= 1
+        outputMixer.outputVolume = max(0, min(1, level))
+    }
 
     /// Vinyl surface noise, clicks and tape hiss, wow and flutter (see AnalogFX.swift).
     func setAnalogFX(_ parameters: AnalogFXParameters) {
@@ -179,15 +208,21 @@ final class GaplessAudioPlayer {
                                     }
                                 }
                                 let time = AVAudioTime(sampleTime: self.scheduledFrames, atRate: PCMDecoder.sampleRate)
-                                for (stem, buffer) in stemChunks { self.stemNodes[stem]?.scheduleBuffer(buffer, at: time, options: [], completionHandler: nil) }
+                                let scheduled = stemChunks.compactMap { pair in self.stemNodes[pair.0].map { ($0, pair.1) } }
+                                self.audioQueue.async {
+                                    for (node, buffer) in scheduled { node.scheduleBuffer(buffer, at: time, options: [], completionHandler: nil) }
+                                }
                             }
                             self.scheduledFrames += AVAudioFramePosition(chunk.buffer.frameLength)
                             self.segments[self.segments.count - 1].endFrame = self.scheduledFrames
                             let endFrame = self.scheduledFrames
-                            self.node.scheduleBuffer(chunk.buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                                Task { @MainActor in
-                                    guard let self, self.generation == token else { return }
-                                    self.poll(completedThrough: endFrame)
+                            let node = self.node, buffer = chunk.buffer
+                            self.audioQueue.async {
+                                node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                                    Task { @MainActor in
+                                        guard let self, self.generation == token else { return }
+                                        self.poll(completedThrough: endFrame)
+                                    }
                                 }
                             }
                         }
@@ -200,8 +235,8 @@ final class GaplessAudioPlayer {
                                 self.finishedScheduling = true
                             }
                         }
-                        if self.wantsPlayback && !self.node.isPlaying && self.readyToStart {
-                            try self.startNode()
+                        if self.wantsPlayback && !self.nodeStarted && self.readyToStart {
+                            self.startNode()
                             self.isBuffering = false
                             self.onStateChanged?()
                         }
@@ -212,9 +247,8 @@ final class GaplessAudioPlayer {
                         self.finishedScheduling = true
                         // Empty failed segments must not mask the preceding track.
                         self.segments.removeAll { $0.startFrame == $0.endFrame }
-                        if self.wantsPlayback && self.scheduledFrames > 0 && !self.node.isPlaying {
-                            do { try self.startNode(); self.isBuffering = false; self.onStateChanged?() }
-                            catch { self.pendingFailure = (tail, error); self.scheduledFrames = self.renderedFrames }
+                        if self.wantsPlayback && self.scheduledFrames > 0 && !self.nodeStarted {
+                            self.startNode(); self.isBuffering = false; self.onStateChanged?()
                         }
                         self.poll()
                     }
@@ -225,7 +259,7 @@ final class GaplessAudioPlayer {
     }
 
     private var renderedFrames: AVAudioFramePosition {
-        guard node.isPlaying else { return pausedFrames }
+        guard nodeStarted, liveGeneration.withLock({ $0 }) == generation, node.isPlaying else { return pausedFrames }
         guard let time = node.lastRenderTime, let position = node.playerTime(forNodeTime: time) else { return 0 }
         return max(0, position.sampleTime)
     }
@@ -262,40 +296,66 @@ final class GaplessAudioPlayer {
         scheduledFrames >= 2 * AVAudioFramePosition(PCMDecoder.sampleRate) || (finishedScheduling && scheduledFrames > 0)
     }
 
-    private func startNode() throws {
-        #if os(iOS)
-        try AVAudioSession.sharedInstance().setActive(true)
-        #endif
-        if !engine.isRunning {
-            try engine.start()
-            outputTap.install(on: engine)
-        }
+    /// Starts the engine (if needed) and the nodes on the audio queue. The main thread
+    /// never waits for the output device; a failure comes back as `onFailure`.
+    private func startNode() {
+        nodeStarted = true
+        let token = generation
+        let engine = engine, node = node, stems = Array(stemNodes.values), live = liveGeneration
         // Every stem must be armed before the shared start time reaches the
         // render thread. Cold multi-node starts need more headroom on slower Macs.
         let lead = source?.stemFiles?.isEmpty == false ? 0.15 : 0.03
-        let time = AVAudioTime(hostTime: mach_absolute_time() + AVAudioTime.hostTime(forSeconds: lead))
-        node.play(at: time)
-        for node in stemNodes.values { node.play(at: time) }
+        audioQueue.async { [weak self] in
+            var startedEngine = false
+            var failure: Error?
+            do {
+                #if os(iOS)
+                try AVAudioSession.sharedInstance().setActive(true)
+                #endif
+                if !engine.isRunning {
+                    try engine.start()
+                    startedEngine = true
+                }
+                // Playing a node on a stopped engine raises an Objective-C exception
+                // (which once took the app down), so check again right before.
+                guard engine.isRunning else { throw outputNotRunningError(nil) }
+                let time = AVAudioTime(hostTime: mach_absolute_time() + AVAudioTime.hostTime(forSeconds: lead))
+                node.play(at: time)
+                for node in stems { node.play(at: time) }
+                live.withLock { $0 = token }
+            } catch {
+                failure = error
+            }
+            let started = startedEngine, result = failure
+            Task { @MainActor in
+                self?.startFinished(token: token, startedEngine: started, failure: result)
+            }
+        }
+    }
+
+    private func startFinished(token: UUID, startedEngine: Bool, failure: Error?) {
+        if startedEngine { outputTap.install(on: engine) }
+        guard let failure, token == generation, nodeStarted else { return }
+        nodeStarted = false
+        guard wantsPlayback else { return }
+        pause()
+        if let source { onFailure?(source, outputNotRunningError(failure)) }
     }
 
     func play() {
         wantsPlayback = true
         isPlaying = true
-        do {
-            if readyToStart { try startNode(); isBuffering = false }
-            else { isBuffering = true }
-        } catch {
-            pause()
-            if let source { onFailure?(source, error) }
-        }
+        if nodeStarted { isBuffering = false }
+        else if readyToStart { startNode(); isBuffering = false }
+        else { isBuffering = true }
         onStateChanged?()
     }
 
     func pause() {
         let token = generation
         pausedFrames = renderedFrames
-        node.pause()
-        for node in stemNodes.values { node.pause() }
+        nodeStarted = false
+        pauseNodes()
         visualizerAudio.clear()
         wantsPlayback = false
         isPlaying = false
@@ -305,6 +365,14 @@ final class GaplessAudioPlayer {
         poll(forceTime: true)
         guard generation == token else { return }
         onStateChanged?()
+    }
+
+    private func pauseNodes() {
+        let nodes = [node] + Array(stemNodes.values), live = liveGeneration
+        audioQueue.async {
+            live.withLock { $0 = nil }
+            for node in nodes { node.pause() }
+        }
     }
 
     func seek(to seconds: Double) {
@@ -348,8 +416,12 @@ final class GaplessAudioPlayer {
         decodingCancellation?.cancel()
         pump?.cancel()
         pump = nil
-        node.stop()
-        for node in stemNodes.values { node.stop() }
+        nodeStarted = false
+        let nodes = [node] + Array(stemNodes.values), live = liveGeneration
+        audioQueue.async {
+            live.withLock { $0 = nil }
+            for node in nodes { node.stop() }
+        }
         segments.removeAll()
         scheduledFrames = 0
         pausedFrames = 0
@@ -360,4 +432,17 @@ final class GaplessAudioPlayer {
         decodingSource = nil
         ended = false
     }
+}
+
+/// Core Audio's 'stop' (kAudioHardwareNotRunningError): the output device would not run.
+let audioDeviceNotRunningCode = 0x7374_6F70
+
+/// Explains an output device that won't start in words, rather than Core Audio's
+/// "error 1937010544". Other errors pass through unchanged.
+func outputNotRunningError(_ underlying: Error?) -> Error {
+    if let underlying, (underlying as NSError).code != audioDeviceNotRunningCode { return underlying }
+    var info: [String: Any] = [NSLocalizedDescriptionKey:
+        "The sound output didn’t start. If a display or other device just woke up, choose another output in Sound settings, or try again in a moment."]
+    if let underlying { info[NSUnderlyingErrorKey] = underlying }
+    return NSError(domain: "CoverFlow.Playback", code: audioDeviceNotRunningCode, userInfo: info)
 }

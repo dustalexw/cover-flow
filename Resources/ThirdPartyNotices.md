@@ -103,6 +103,21 @@ https://huggingface.co/apple/coreml-stable-diffusion-v1-5-palettized
 The model's built-in safety checker is enabled; flagged results are discarded
 and the quilted scene is used instead.
 
+# Immersive scene painting (FLUX.2 [klein])
+
+When the app is built with Xcode 26 or later on Apple silicon, it includes
+`Contents/Resources/Flux2/Flux2CLI`, built unmodified from
+**flux-2-swift-mlx v3.2.0** by Vincent Gourbin under the MIT License
+(`Contents/Resources/Flux2/LICENSE-flux-2-swift-mlx.txt`), with its MLX
+dependencies (mlx-swift, MIT; swift-transformers, Apache 2.0).
+https://github.com/VincentGourbin/flux-2-swift-mlx/releases/tag/v3.2.0
+
+Model weights are not bundled. When you turn on FLUX.2 painting, the helper
+downloads **FLUX.2 [klein] 4B** by Black Forest Labs (Apache 2.0) and its
+Qwen3 text encoder (Apache 2.0) from Hugging Face into
+`~/Library/Application Support/CoverFlow/FluxModels`.
+https://huggingface.co/black-forest-labs/FLUX.2-klein-4B
+
 # Online lyric and artwork services
 
 User-initiated lyric searches use LRCLIB: https://lrclib.net/docs

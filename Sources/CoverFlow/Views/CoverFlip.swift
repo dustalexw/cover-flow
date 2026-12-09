@@ -47,6 +47,8 @@ struct AlbumImageView: View {
     var cornerRadius: CGFloat = 3
     /// Fill the frame (for round disc art) instead of fitting inside it.
     var fill = false
+    /// Stretch to the frame exactly, out of proportion if need be (spines).
+    var stretch = false
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.displayScale) private var displayScale
     @State private var loaded: (key: String, image: NSImage)?
@@ -58,11 +60,18 @@ struct AlbumImageView: View {
         let shown = (loaded?.key == key ? loaded?.image : nil) ?? cached
         ZStack {
             if let shown {
-                Image(nsImage: shown)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: fill ? .fill : .fit)
-                    .transition(.opacity)
+                if stretch {
+                    Image(nsImage: shown)
+                        .resizable()
+                        .interpolation(.high)
+                        .transition(.opacity)
+                } else {
+                    Image(nsImage: shown)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: fill ? .fill : .fit)
+                        .transition(.opacity)
+                }
             } else {
                 RoundedRectangle(cornerRadius: cornerRadius).fill(Color.primary.opacity(0.06))
             }

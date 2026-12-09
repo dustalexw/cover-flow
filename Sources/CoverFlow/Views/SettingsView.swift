@@ -28,12 +28,15 @@ struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var albumView: AlbumViewController
+    @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
+    @AppStorage(CoverLetteringMatcher.defaultsKey) private var coverLettering = false
     @EnvironmentObject private var media: MediaLibrarySettings
     @State private var confirmClear = false
     @State private var confirmOrganize = false
     @State private var organizeCount = 0
     @AppStorage(LibraryStore.writeEditsDefaultsKey) private var writeEditsToFiles = false
     @AppStorage(ExtraArtSettings.fanartKeyDefaultsKey) private var fanartKey = ""
+    @AppStorage(ExtraArtSettings.discogsTokenDefaultsKey) private var discogsToken = ""
     @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
 
     var body: some View {
@@ -44,6 +47,12 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Text("Dark lets covers stand out most. The background takes a quiet tint from the album you’re browsing.")
+                    .font(.caption).foregroundStyle(.secondary)
+                CoverFlowThemePicker(theme: $coverFlowTheme)
+                Text(coverFlowTheme.summary + " Applies in Cover Flow; press T there to step through themes.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Cover Lettering: set titles in the cover’s own type", isOn: $coverLettering)
+                Text("Cover Flow reads the lettering on each front cover and shows the album’s title and artist (and its spine) in the closest of the fonts on your Mac. Covers without clear lettering keep the usual font. Right-click an artist’s name to use their logo instead.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -102,6 +111,11 @@ struct SettingsView: View {
                     .textFieldStyle(.roundedBorder)
                 Text("A free personal key from fanart.tv adds its large collection of disc art.")
                     .font(.caption).foregroundStyle(.secondary)
+                SecureField("Discogs personal access token (optional)", text: $discogsToken)
+                    .textFieldStyle(.roundedBorder)
+                Text("A free token (discogs.com › Settings › Developers › Generate new token) adds Discogs to Find Artwork Online: photos of releases catalogued as vinyl, cassette or CD, for vinyl and cassette artwork. This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button("Find Missing Back Covers & Disc Art") {
                     library.findExtraArt(library.albums.filter { library.needsExtraArt($0) }.map(\.id))
                 }

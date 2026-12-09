@@ -1,8 +1,8 @@
 <p align="center"><img src="docs/readme-header.png" alt="Cover Flow — Only on macOS; browse your music by its covers" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/dustalexw/cover-flow/releases/tag/v1.8.2"><img src="docs/badge-release.svg" alt="Release v1.8.2"></a>
-  <a href="https://github.com/dustalexw/cover-flow/releases/download/v1.8.2/Cover-Flow-1.8.2-macOS.zip"><img src="docs/badge-download.svg" alt="Download the macOS app"></a>
+  <a href="https://github.com/dustalexw/cover-flow/releases/tag/v2.0.0"><img src="docs/badge-release.svg" alt="Release v2.0.0"></a>
+  <a href="https://github.com/dustalexw/cover-flow/releases/download/v2.0.0/Cover-Flow-2.0.0-macOS.zip"><img src="docs/badge-download.svg" alt="Download the macOS app"></a>
   <a href="#download-the-macos-app"><img src="docs/badge-platform.svg" alt="Platform: macOS 14 or later, Apple silicon and Intel"></a>
 </p>
 
@@ -124,6 +124,12 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
   album plays the cassette slides out and its reels turn: the left pack empties and
   the right one fills through the whole album, each turning at tape speed over its radius.
 
+- **8-Track:** the endless-loop cartridge: a black shell with grip ribs, the album on its
+  label above a strip naming the four programs, and the open end with the tape, pressure
+  pad and pinch roller. Turned over (F), it shows which songs are on each program. While
+  it plays, a row of program lamps lights the one playing, and a **Program** button beside
+  Play jumps to the next. Tag an album's genre "8-Track" for Auto to pick it.
+
 **Settings › Analog Emulation** adds the sound, on the playing album only:
 
 | | Default | |
@@ -132,6 +138,55 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
 | Dust & Scratches | 15 % | clicks and pops (up to 300 a minute) and one scratch ticking every turn |
 | Tape Hiss Level | 20 % | Type I (6–12 kHz, brightest), Type II CrO₂ or Type IV Metal |
 | Wow & Flutter | 10 % | 0.5–1.5 Hz wow up to 0.15 %, 5–12 Hz flutter up to 0.08 % |
+
+Each has finer controls too, plus one-click condition presets (vinyl: Mint, Good, Well
+Played, Thrift Store Find; cassette: Fresh from the Shrink-wrap, Played, Worn Out, Left
+on the Dashboard):
+
+| | Default | |
+|---|---|---|
+| Turntable Rumble | 50 % | rumble relative to the surface noise |
+| Crackle | 0 % | a fine, constant fizz under the clicks |
+| Warp | 35 % | pitch sway once a turn |
+| Groove Wear | 25 % | groove distortion; above 25 % the treble dulls too |
+| Stereo Width | 94 % | separation above the mono bass |
+| Cartridge | Moving Magnet | Moving Coil (detailed) or Ceramic (portable player) |
+| 78 RPM | | plays as shellac: mono, narrow and noisier |
+| Noise Reduction | Off | Dolby B (−10 dB hiss) or C (−20 dB), breathing with the music |
+| Flutter | 50 % | flutter relative to wow |
+| Saturation | 50 % | how hard the tape compresses |
+| Dropouts | 10 % | brief dull dips where the oxide is worn |
+| Head Azimuth Error | 30 % | the right channel lagging, dulling the treble in mono |
+| Tape Age | 0 % | treble lost to an old tape |
+| Print-Through Echo | 0 % | a faint echo of what played 1.2 s earlier |
+| Mains Hum | 0 % | ground-loop hum at 50 or 60 Hz, for either |
+
+Every sound slider goes to 200 %, and **Effect Intensity** (100 % is calibrated to real
+media; the default is 150 %, up to 300 %) scales them all at once.
+
+**The turntable.** The speed selector (33⅓ / 45 / 78) works like a real one: each record
+has its own speed (LPs 33⅓, four tracks or fewer 45, a "78" or "Shellac" genre 78), and
+playing it at another speed runs it fast and high or slow and low, surface noise and all.
+Automatic speed switches to each record's speed, as an automatic turntable does; pick
+another to hear the difference. The pitch fader goes ±8 %, ±16 % or ±50 % (cassettes get
+it too). Pressing Play spins the platter up and Pause brakes it to a stop, pitch sliding
+with it (a tape settles in a fraction of that). Distortion grows over the last part of
+each side, the arm lifts with a tick when the record stops, and after the last track the
+stylus rides the locked run-out groove for a few turns. A cassette turns over to side B
+halfway through the album with an auto-reverse clunk, and its deck's capstan motor and
+mechanism can be heard faintly underneath. An 8-track splits the album into four programs of equal
+length, so a program change can cut a song in two: the foil splice ticks, the head jumps
+with a ka-chunk and the music drops out a moment. It hisses more and sounds duller than
+a cassette (3¾ ips on a quarter of the tape's width), the neighbouring program bleeds
+through faintly, the head wanders between tracks, and the pinch roller chirps now and
+then; each has its own slider. Click the record or cassette button in the
+player for the speed selector, pitch, intensity and condition presets.
+
+The noise, clicks, scratching and hiss all follow the volume control, at the same level
+against the music whatever the volume. While a record or cassette is playing, a record
+or cassette button sits beside the volume control: lit while its sound effects are
+playing, faded while paused or muted, struck through when they're off. Click it to turn
+them off or on.
 
 **Hands on.** Grab the playing record (it's out of its sleeve while the album plays) and
 turn it: the music follows your hand both ways, back through what has played and forward
@@ -146,13 +201,32 @@ through the whole queue and clunk in and out. The wind is synthesized fresh each
 motor hunts, the tape rush wanders in colour and swells with the lopsided reels, the pack
 ticks against the shell, and now and then a guide squeals. The reels race. Playback carries on from the new place.
 
-**Format Artwork** (album menu, or right-click the Record/Cassette/Flip button) finds
-artwork from editions actually released on vinyl, cassette or CD: MusicBrainz lists the
-album's releases with their formats, and the Cover Art Archive has their scans. Pick a
-sleeve or J-card front, a back, and the record label, cassette or disc; they are shown when
-the album is displayed as that media. CDs also get TheAudioDB's and fanart.tv's disc art.
+**Flip** (F or Option-click) turns a record sleeve or cassette case over to its back, as a
+CD does: the edition's own back from Find Artwork Online when there is one, otherwise the
+album's. **Record** and **Cassette** slide the record out of its sleeve or the tape out of
+its case, or back in, on their own (a cassette without its case flips to side B instead).
 
-Cassettes are also gently saturated and rolled off above 15 kHz. Noise follows the
+**Find Artwork Online…** (album menu) has CD, Vinyl and Cassette tabs at the top and opens
+on the media the album is shown as. Vinyl and cassette work just like CD, with the same
+search, previews and picks: choose a sleeve or J-card, a back, and the record label or
+tape. Only images of releases actually issued on that media are offered, never the CD's
+art: scans from the Cover Art Archive (MusicBrainz lists each release's formats) and, with a
+free Discogs personal access token in Settings, photos of releases Discogs catalogues as
+vinyl or cassette (Discogs doesn't label its other photos, so each is offered as a back and
+as a label or tape for you to pick). TheAudioDB and fanart.tv don't say which release their
+art shows, so they're off for editions. This application uses Discogs' API but is not
+affiliated with, sponsored or endorsed by Discogs. Edition artwork is kept apart from the album's own and shown when the album is
+displayed as that media.
+
+The two sound like themselves, not just CD plus noise. **Vinyl** gets a moving-magnet
+cartridge's tone (a little warmth and air, nothing above 18.5 kHz), bass cut to mono below
+150 Hz with slight crosstalk as records are, a trace of second-harmonic groove distortion,
+and the slow once-a-turn pitch sway of a slightly warped pressing (±0.07 % at 33⅓ or 45).
+**Cassettes** get the playback head's bump around 65 Hz, treble that saturates before the
+rest (emphasised into the tape and back out, so loud cymbals compress), a roll-off that
+depends on the tape (Type I from 11 kHz, Type II 14 kHz, Type IV 16.5 kHz), a head a hair off
+azimuth, random wow and flutter, and, on worn tape, brief dropouts where the treble
+fades for a moment. Noise follows the
 volume, starts with a needle drop on vinyl, and (by default) fades out over 0.5 s when
 playback pauses. **Enable Physical Audio FX** turns all of it off. The effects are a
 4 ms insert after the player's mixer.
@@ -270,12 +344,70 @@ for a fresh checkout, run `./build-ios.command --project` (iPhone) or
 
 ## Download the macOS app
 
-Download **Cover-Flow-1.8.2-macOS.zip** from the
-[1.8.2 release](https://github.com/dustalexw/cover-flow/releases/tag/v1.8.2), unzip it, and move
+Download **Cover-Flow-2.0.0-macOS.zip** from the
+[2.0.0 release](https://github.com/dustalexw/cover-flow/releases/tag/v2.0.0), unzip it, and move
 **Cover Flow.app** to Applications. The universal app runs on Apple silicon and Intel Macs
 with macOS 14 or later. Karaoke processing requires Apple silicon and your own
 supported model files for Becruily/UVR; Demucs models download automatically (see Karaoke above). The app is
 ad-hoc signed rather than notarized, so the first time, right-click it and choose **Open**.
+
+## What’s new in 2.0.0
+
+**Analog media, for real.** Vinyl, cassette and now **8-track** play with a much
+richer analog sound: record and tape condition presets, rumble, crackle, warp, groove
+wear, cartridge choice and 78 RPM shellac for records; Dolby B/C, flutter,
+saturation, dropouts, azimuth error, tape age and print-through for tapes; mains hum
+for both. Records have their own speed with a pitch fader, spin up on Play and brake
+on Pause, run into the locked groove at the end, and cassettes auto-reverse with a
+clunk. 8-tracks show the cartridge, its four programs and a Program button. Noise now
+follows the volume exactly, and the record or cassette button beside the volume
+opens quick controls.
+
+**Cover Flow themes and a Spines view.** Pick a theme from the palette button,
+**View › Cover Flow Theme** or **T**: Responsive colours from the centred album,
+six colour themes, or collection themes where your records stand on a shelf. The new
+**Spines** view (⌘6) shows the collection as album spines on shelves.
+
+**Spines, lettering and logos.** Find Artwork Online finds vinyl, cassette and
+8-track edition artwork and spine scans. **Cover Lettering** (⇧⌘K) sets the title
+and artist in the font that matches the cover, and you can use artist and album
+logos in place of the names.
+
+**Seamless immersive scenes.** Scene: Extend now continues the cover outward without
+repeated tiles, with a slow drifting glow, optional FLUX.2 painting on Apple silicon,
+Blend Cover into Scene, Retry Scene and Describe Scene….
+
+**Steadier playback.** Cover Flow no longer freezes when a sound output (such as a
+monitor waking from sleep) refuses to start; it reports it and moves on.
+
+**Turn covers over.** In Cover Flow, press **F**, Option-click the centred cover, or
+click **Flip** to see the back cover and any CD or vinyl disc art, or open it like a
+jewel case with the booklet inside the lid. Back covers, disc art and booklets come
+from your music folders, embedded pictures, the Cover Art Archive, TheAudioDB and
+fanart.tv, and **Find Artwork Online** now has Front, Back, Disc and Booklet tabs.
+
+**Edit Track Info.** Right-click a track in the album panel to edit its title,
+artist, track and disc number, year and genre. Optionally, **Settings › Editing**
+also saves album and track edits into the audio files’ tags, checked before the
+original is replaced. The playing badge on covers is gone; the caption and track
+list still show what’s playing.
+
+**A crisper, smoother visualizer.** Audio comes straight from the output, so motion
+follows the music without lag. Metal styles run at up to 120 Hz, lines are sharp at
+full resolution, dark gradients no longer band, and there are new, more reactive
+psychedelic and spacey styles, including a rebuilt Aurora.
+
+**Vinyl and cassette.** Show albums as a vinyl LP, a cassette or a CD from the new
+toolbar selector, or let Auto choose from the genre tag or decade. Records slide out
+of their jackets and spin while they play, and you can grab one and scratch it;
+cassettes turn their reels across the whole album, with Rewind and Fast Forward.
+Optional analog sound adds surface noise, clicks and rumble to vinyl, and hiss, wow
+and flutter to tape (**Settings › Analog Emulation**).
+
+**Keep media organized.** Optionally copy or move imported music into
+`Artist/Album/01 Title` folders under `~/Music/Cover Flow` (or a folder you choose),
+and organize music you imported earlier. Find Lyrics also retries LRCLIB’s brief
+overloads quietly.
 
 ## What’s new in 1.8.2
 
@@ -536,6 +668,78 @@ Search metadata goes to [LRCLIB](https://lrclib.net/docs) or
 [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API). Audio files
 are not uploaded. Coverage and lyric timing depend on the selected recording.
 
+## Cover Flow themes
+
+Choose a theme for the Cover Flow carousel from the palette button in the toolbar,
+**View › Cover Flow Theme**, or Settings, or press **T** in Cover Flow to step through
+them (⇧T goes back). Grid view keeps the standard look.
+
+- **Standard** follows the app theme with a quiet tint from the album you're browsing.
+- **Responsive** takes its background, text and control colors from the album in the
+  centre and changes as you browse.
+- **Midnight, Paper, Ember, Ocean, Forest and Rose** are fixed color themes.
+- **Sleek, Minimal and Realistic** stand your records, CDs and tapes on a shelf so the
+  carousel looks like a physical collection: a glossy black shelf with a deep reflection,
+  a plain white shelf with no reflection or texture, or a lamp-lit walnut shelf against a
+  plaster wall. Side covers stand on the shelf too.
+
+Text and controls keep readable contrast in every theme, and the window switches to light
+or dark to match the theme.
+
+## Spines
+
+**Spines** (the third browse button, or ⌘6) shows the collection as it looks on a rack:
+every album is a spine standing on a shelf, in the current sort order. CDs show jewel-case
+spines with a sliver of the cover at the top; albums shown as vinyl or cassettes (from the
+toolbar's media choice or the album's own) get thin record-jacket or tape-case spines.
+Hover pulls a spine forward, click shows its tracks, Shift- and Command-click select, ←/→
+move along the shelf, and the playing album is marked. Resize the spines with the slider in the corner, a pinch, or
+⌘+ / ⌘− (⌘0 resets); the size is remembered. The Cover Flow theme dresses the
+shelves too, so Realistic gives you walnut shelves and Sleek glossy black ones.
+
+### Real spines
+
+**Find Artwork Online** has a **Spine** tab: spine scans from the Cover Art Archive (the
+chosen release and other editions) and TheAudioDB. Pick one and the Spines view shows the
+real printed spine instead of a drawn one. Vinyl and cassette editions keep spines of their
+own (switch the edition at the top of the window), and the album panel's … menu has
+**Find Spine Online…** to open straight on that tab.
+
+### Find Artwork Automatically
+
+Select several albums (or none, for the whole collection) and choose **File › Find Artwork
+Automatically…**, **Find Artwork…** in the selection bar, or the item in an album's context
+menu. Tick the kinds of art to fetch: front and back covers, spines, disc art, vinyl and
+cassette edition art, artist logos, and album logos cut from the cover. Cover Flow finds each
+album on MusicBrainz and saves its best pick of each kind, the same pick Find Artwork Online
+would start with; progress shows in the status banner. Missing art is filled in and what the
+albums already have is kept, unless you tick **Replace art the albums already have**. Your
+ticks are remembered.
+
+## Cover Lettering
+
+Turn on **View › Cover Lettering** (⇧⌘K, or Settings › Appearance) and the title and artist
+under the Cover Flow carousel are set in the type of the album's own cover. Cover Flow reads
+the cover's text, finds the title and artist on it, and compares the shape of that lettering
+with the same words set in about a hundred fonts that ship with macOS (grotesques,
+geometrics, condensed display faces, Didone and slab serifs, typewriters, scripts), keeping
+the closest. Capitals on the cover stay capitals. Hover the title to see which font was
+matched and from what. Covers without readable lettering keep the usual serif; each cover is
+read once, and again only when its artwork changes. Spines use the same font.
+
+### Artist and album logos
+
+Right-click the artist's name under the carousel (or use an album's context or … menu) and
+choose **Use Artist Logo…** to swap the name for the artist's logo, from TheAudioDB and, with a
+free fanart.tv key, fanart.tv's HD logos, or from a file. The logo is used on every album by
+that artist. **Show Artist Name** switches back on demand and **Show Artist Logo** brings it
+back; the logo is kept until you remove it.
+
+**Use Album Logo…** does the same for the title: Cover Flow cuts the title's own lettering
+out of the front cover (background removed, ink in its own colours) and shows it in place of
+the title, or you can choose an image file. **Show Album Title** / **Show Album Logo** switch
+between them.
+
 ## Immersive artwork scenes
 
 In **Album View → Immersive**, artwork now extends across the viewing area.
@@ -642,11 +846,12 @@ Last.fm is optional: connecting sends track metadata and listening timestamps to
 | ⌥⌘→ / ⌥⌘← | Skip ±10 s |
 | ⌘↑ / ⌘↓ / ⌥⌘↓ | Volume up / down / mute |
 | ⌃⌘S / ⌃⌘R | Shuffle / repeat |
-| ⌘1 / ⌘2 | Cover Flow / Grid |
+| ⌘1 / ⌘2 / ⌘6 | Cover Flow / Grid / Spines |
 | ⌘3 / ⌘4 / ⌘F | Music visualizer / lyrics / search music |
 | ⌘U / ⌘L | Queue / show playing album |
 | ⇧⌘A | Album View; ⌥⌘1/2/3 Compact / Large / Immersive |
 | In Album View | Space, ←/→, 1/2/3 sizes, F artwork focus, Esc exit Immersive / close |
+| In Cover Flow | T / ⇧T next / previous theme |
 
 ## Brand assets
 
