@@ -53,6 +53,7 @@ extension PhysicalMedia {
         case .cd: return "opticaldisc"
         case .vinyl: return "circle.circle.fill"
         case .cassette: return "recordingtape"
+        case .eightTrack: return "8.square"
         case .auto: return "wand.and.stars"
         }
     }
@@ -76,7 +77,7 @@ struct MediaSelector: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        .help("Show albums as Compact Disc, Vinyl LP, Cassette, or Auto (from each album’s genre tag or release decade)")
+        .help("Show albums as Compact Disc, Vinyl LP, Cassette, 8-Track, or Auto (from each album’s genre tag or release decade)")
         .accessibilityLabel("Physical media")
         .accessibilityValue(media.label)
     }
@@ -556,7 +557,7 @@ private struct VinylLabel: View {
 
     private var ringText: String {
         let list = tracks.prefix(14).enumerated().map { "\($0.offset + 1). \($0.element.title)" }.joined(separator: "  ·  ")
-        let head = "SIDE A  ·  \(speed == .rpm33 ? "33⅓" : "45") RPM  ·  "
+        let head = "SIDE A  ·  \(speed == .rpm33 ? "33⅓" : speed.rawValue) RPM  ·  "
         return head + (list.isEmpty ? album.title : list) + "  ·  "
     }
 
@@ -1155,27 +1156,85 @@ struct AnalogEmulationSettings: View {
     @AppStorage(AnalogSettings.Key.cased) private var cased = true
     @AppStorage(AnalogSettings.Key.autoMute) private var autoMute = true
     @AppStorage(AnalogSettings.Key.fadeSeconds) private var fadeSeconds = AnalogSettings.Default.fadeSeconds
+    @AppStorage(AnalogSettings.Key.rumble) private var rumble = AnalogSettings.Default.rumble
+    @AppStorage(AnalogSettings.Key.crackle) private var crackle = AnalogSettings.Default.crackle
+    @AppStorage(AnalogSettings.Key.warp) private var warp = AnalogSettings.Default.warp
+    @AppStorage(AnalogSettings.Key.grooveWear) private var grooveWear = AnalogSettings.Default.grooveWear
+    @AppStorage(AnalogSettings.Key.stereoWidth) private var stereoWidth = AnalogSettings.Default.stereoWidth
+    @AppStorage(AnalogSettings.Key.cartridge) private var cartridge: Cartridge = .movingMagnet
+    @AppStorage(AnalogSettings.Key.needleDrop) private var needleDrop = true
+    @AppStorage(AnalogSettings.Key.flutter) private var flutter = AnalogSettings.Default.flutter
+    @AppStorage(AnalogSettings.Key.saturation) private var saturation = AnalogSettings.Default.saturation
+    @AppStorage(AnalogSettings.Key.dropouts) private var dropouts = AnalogSettings.Default.dropouts
+    @AppStorage(AnalogSettings.Key.azimuth) private var azimuth = AnalogSettings.Default.azimuth
+    @AppStorage(AnalogSettings.Key.tapeAge) private var tapeAge = AnalogSettings.Default.tapeAge
+    @AppStorage(AnalogSettings.Key.printThrough) private var printThrough = AnalogSettings.Default.printThrough
+    @AppStorage(AnalogSettings.Key.noiseReduction) private var noiseReduction: NoiseReduction = .off
+    @AppStorage(AnalogSettings.Key.hum) private var hum = AnalogSettings.Default.hum
+    @AppStorage(AnalogSettings.Key.humFrequency) private var humFrequency: HumFrequency = .hz60
+    @AppStorage(AnalogSettings.Key.intensity) private var intensity = AnalogSettings.Default.intensity
+    @AppStorage(AnalogSettings.Key.motorSeconds) private var motorSeconds = AnalogSettings.Default.motorSeconds
+    @AppStorage(AnalogSettings.Key.motor) private var motor = true
+    @AppStorage(AnalogSettings.Key.innerGroove) private var innerGroove = AnalogSettings.Default.innerGroove
+    @AppStorage(AnalogSettings.Key.runout) private var runout = true
+    @AppStorage(AnalogSettings.Key.transportNoise) private var transportNoise = AnalogSettings.Default.transportNoise
+    @AppStorage(AnalogSettings.Key.autoReverse) private var autoReverse = true
+    @AppStorage(AnalogSettings.Key.eightHiss) private var eightHiss = AnalogSettings.Default.eightHiss
+    @AppStorage(AnalogSettings.Key.eightWow) private var eightWow = AnalogSettings.Default.eightWow
+    @AppStorage(AnalogSettings.Key.crosstalk) private var crosstalk = AnalogSettings.Default.crosstalk
+    @AppStorage(AnalogSettings.Key.trackWander) private var trackWander = AnalogSettings.Default.trackWander
+    @AppStorage(AnalogSettings.Key.squeal) private var squeal = AnalogSettings.Default.squeal
+    @AppStorage(AnalogSettings.Key.programChange) private var programChange = true
+
+    /// The current values, for showing which condition preset they match.
+    private var current: AnalogSettings {
+        var s = AnalogSettings()
+        s.surfaceNoise = surfaceNoise; s.dust = dust; s.rumble = rumble; s.crackle = crackle; s.warp = warp
+        s.grooveWear = grooveWear
+        s.hiss = hiss; s.wowFlutter = wowFlutter; s.flutter = flutter; s.saturation = saturation
+        s.dropouts = dropouts; s.azimuth = azimuth; s.tapeAge = tapeAge
+        return s
+    }
 
     var body: some View {
         Section("Analog Emulation") {
             Picker("Show albums as", selection: $media) {
                 ForEach(PhysicalMedia.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
             }
-            Text("Auto picks from an album’s genre tag (“Vinyl”, “LP”, “Cassette”, “Tape”, “CD”), otherwise its decade: before 1980 vinyl, the 1980s cassette, later CD. Right-click an album’s Record or Cassette button to choose its media yourself.")
+            Text("Auto picks from an album’s genre tag (“Vinyl”, “LP”, “Cassette”, “Tape”, “8-Track”, “CD”), otherwise its decade: before 1980 vinyl, the 1980s cassette, later CD. Right-click an album’s Record or Cassette button to choose its media yourself.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Toggle("Enable Physical Audio FX", isOn: $enabled)
+            AnalogIntensitySlider()
+                .disabled(!enabled)
         }
 
         Section("Vinyl") {
-            percentSlider("Surface Noise / Rumble", value: $surfaceNoise, reset: AnalogSettings.Default.surfaceNoise)
-                .disabled(!enabled)
-            percentSlider("Dust & Scratches (Clicks/Pops)", value: $dust, reset: AnalogSettings.Default.dust)
-                .disabled(!enabled)
-            Picker("Vinyl Rotation Speed", selection: $speed) {
-                ForEach(VinylSpeed.allCases) { Text($0.label).tag($0) }
+            Group {
+                LabeledContent("Record Condition") {
+                    Menu(VinylCondition.matching(current)?.label ?? "Custom") {
+                        ForEach(VinylCondition.allCases) { preset in
+                            Button(preset.label) { preset.apply() }
+                        }
+                    }
+                    .fixedSize()
+                }
+                percentSlider("Surface Noise", value: $surfaceNoise, reset: AnalogSettings.Default.surfaceNoise)
+                percentSlider("Turntable Rumble", value: $rumble, reset: AnalogSettings.Default.rumble)
+                percentSlider("Dust & Scratches (Clicks/Pops)", value: $dust, reset: AnalogSettings.Default.dust)
+                percentSlider("Crackle", value: $crackle, reset: AnalogSettings.Default.crackle)
+                percentSlider("Warp", value: $warp, reset: AnalogSettings.Default.warp)
+                percentSlider("Groove Wear", value: $grooveWear, reset: AnalogSettings.Default.grooveWear)
+                percentSlider("Stereo Width", value: $stereoWidth, reset: AnalogSettings.Default.stereoWidth, max: 1)
+                Picker("Cartridge", selection: $cartridge) {
+                    ForEach(Cartridge.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle("Needle drop when a record starts", isOn: $needleDrop)
             }
-            .pickerStyle(.segmented)
+            .disabled(!enabled)
+            Text("Rumble rides on the surface noise. Crackle is a fine, constant fizz under the clicks. Warp sways the pitch once a turn; past 25 % groove wear also dulls the treble. 78 RPM plays as shellac: mono, narrow and noisier.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Picker("Record", selection: $vinylColor) {
                 ForEach(VinylColor.allCases) { Text($0.label).tag($0) }
             }
@@ -1187,20 +1246,97 @@ struct AnalogEmulationSettings: View {
         }
 
         Section("Cassette") {
-            percentSlider("Tape Hiss Level", value: $hiss, reset: AnalogSettings.Default.hiss)
-                .disabled(!enabled)
-            Picker("Tape Type Profile", selection: $tapeType) {
-                ForEach(TapeType.allCases) { Text($0.label).tag($0) }
+            Group {
+                LabeledContent("Tape Condition") {
+                    Menu(CassetteCondition.matching(current)?.label ?? "Custom") {
+                        ForEach(CassetteCondition.allCases) { preset in
+                            Button(preset.label) { preset.apply() }
+                        }
+                    }
+                    .fixedSize()
+                }
+                percentSlider("Tape Hiss Level", value: $hiss, reset: AnalogSettings.Default.hiss)
+                Picker("Noise Reduction", selection: $noiseReduction) {
+                    ForEach(NoiseReduction.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Tape Type Profile", selection: $tapeType) {
+                    ForEach(TapeType.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.radioGroup)
+                percentSlider("Wow & Flutter (Wear & Age)", value: $wowFlutter, reset: AnalogSettings.Default.wowFlutter)
+                percentSlider("Flutter (vs. Wow)", value: $flutter, reset: AnalogSettings.Default.flutter)
+                percentSlider("Saturation", value: $saturation, reset: AnalogSettings.Default.saturation)
+                percentSlider("Dropouts", value: $dropouts, reset: AnalogSettings.Default.dropouts)
+                percentSlider("Head Azimuth Error", value: $azimuth, reset: AnalogSettings.Default.azimuth)
+                percentSlider("Tape Age (Treble Loss)", value: $tapeAge, reset: AnalogSettings.Default.tapeAge, max: 1)
+                percentSlider("Print-Through Echo", value: $printThrough, reset: AnalogSettings.Default.printThrough)
             }
-            .pickerStyle(.radioGroup)
             .disabled(!enabled)
-            percentSlider("Wow & Flutter (Wear & Age)", value: $wowFlutter, reset: AnalogSettings.Default.wowFlutter)
-                .disabled(!enabled)
             Picker("Shell", selection: $shell) {
                 ForEach(CassetteShell.allCases) { Text($0.label).tag($0) }
             }
             Toggle("Keep cassettes in their cases", isOn: $cased)
-            Text("Type I tapes hiss the most, brightest around 6–12 kHz; chrome and metal are quieter. Every cassette is gently saturated and rolled off above 15 kHz.")
+            Text("Type I tapes hiss the most, brightest around 6–12 kHz; chrome and metal are quieter. Dolby B takes hiss down 10 dB and Dolby C 20 dB, letting a little back under loud music. Dropouts are brief dull dips where the oxide has worn; print-through is a faint echo of what played a second earlier.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Section("Turntable") {
+            TurntableControls()
+            Group {
+                Toggle("Motor start and brake", isOn: $motor)
+                LabeledContent("Platter start / stop time") {
+                    HStack {
+                        Slider(value: $motorSeconds, in: 0.1...3.0, step: 0.1)
+                            .frame(width: 180)
+                        Text(String(format: "%.1f s", motorSeconds))
+                            .monospacedDigit()
+                            .frame(width: 40, alignment: .trailing)
+                    }
+                }
+                .disabled(!motor)
+                percentSlider("Inner-Groove Distortion", value: $innerGroove, reset: AnalogSettings.Default.innerGroove)
+                Toggle("Run-out groove after the last track", isOn: $runout)
+            }
+            .disabled(!enabled)
+            Text("Records play at the speed the turntable is set to: a 33⅓ LP at 45 runs 35 % fast and high, a 45 single at 33⅓ slow and low. Automatic speed switches to each record’s own speed (LPs 33⅓, four tracks or fewer 45, a “78” or “Shellac” genre 78). Played, a record spins up; paused, it brakes to a stop. Distortion grows toward the end of each side, and after the last track the stylus rides the locked groove for a few turns.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Section("Cassette Deck") {
+            Group {
+                percentSlider("Transport Noise (Motor & Mechanism)", value: $transportNoise, reset: AnalogSettings.Default.transportNoise)
+                Toggle("Auto-reverse to side B halfway through the album", isOn: $autoReverse)
+            }
+            .disabled(!enabled)
+        }
+
+        Section("8-Track") {
+            Group {
+                percentSlider("Tape Hiss Level", value: $eightHiss, reset: AnalogSettings.Default.eightHiss)
+                percentSlider("Wow & Flutter", value: $eightWow, reset: AnalogSettings.Default.eightWow)
+                percentSlider("Program Crosstalk", value: $crosstalk, reset: AnalogSettings.Default.crosstalk)
+                percentSlider("Head Wander", value: $trackWander, reset: AnalogSettings.Default.trackWander)
+                percentSlider("Pinch Roller Squeal", value: $squeal, reset: AnalogSettings.Default.squeal)
+                Toggle("Program change ka-chunk", isOn: $programChange)
+            }
+            .disabled(!enabled)
+            Text("An 8-track holds the album as four programs of equal length, so a program change can cut a song in two: the foil splice ticks past, the head jumps with a ka-chunk and the music is gone for a moment. The Program button beside Play jumps to the next one. At 3¾ ips on narrow tracks it hisses more and sounds duller than a cassette, the neighbouring program bleeds through faintly, and the head drifts between tracks. Saturation, dropouts, tape age, transport noise and hum come from the cassette and deck settings.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Section("Deck") {
+            percentSlider("Mains Hum", value: $hum, reset: AnalogSettings.Default.hum)
+                .disabled(!enabled)
+            Picker("Mains Frequency", selection: $humFrequency) {
+                ForEach(HumFrequency.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!enabled || hum == 0)
+            Text("A ground-loop hum from the turntable or deck, on 50 Hz (Europe, most of the world) or 60 Hz (North America) mains.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1221,10 +1357,11 @@ struct AnalogEmulationSettings: View {
         }
     }
 
-    private func percentSlider(_ title: String, value: Binding<Double>, reset: Double) -> some View {
+    private func percentSlider(_ title: String, value: Binding<Double>, reset: Double,
+                               max: Double = AnalogSettings.Default.sliderMax) -> some View {
         LabeledContent(title) {
             HStack {
-                Slider(value: value, in: 0...1)
+                Slider(value: value, in: 0...max)
                     .frame(width: 180)
                 Text("\(Int((value.wrappedValue * 100).rounded())) %")
                     .monospacedDigit()
@@ -1233,6 +1370,127 @@ struct AnalogEmulationSettings: View {
             .contextMenu { Button("Reset to \(Int(reset * 100)) %") { value.wrappedValue = reset } }
         }
         .accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
+    }
+}
+
+// MARK: - Turntable controls
+
+/// How strong every effect is, over all the individual sliders (0–300 %).
+struct AnalogIntensitySlider: View {
+    @AppStorage(AnalogSettings.Key.intensity) private var intensity = AnalogSettings.Default.intensity
+
+    var body: some View {
+        LabeledContent("Effect Intensity") {
+            HStack {
+                Slider(value: $intensity, in: 0...3)
+                    .frame(width: 180)
+                Text("\(Int((intensity * 100).rounded())) %")
+                    .monospacedDigit()
+                    .frame(width: 46, alignment: .trailing)
+            }
+            .contextMenu {
+                Button("Reset to \(Int(AnalogSettings.Default.intensity * 100)) %") { intensity = AnalogSettings.Default.intensity }
+            }
+        }
+        .help("Scales every noise, click and wobble at once. 100 % is calibrated to sound like real media; more exaggerates it.")
+        .accessibilityValue("\(Int((intensity * 100).rounded())) percent")
+    }
+}
+
+/// The turntable's speed selector and pitch fader (the pitch fader also runs a cassette deck).
+struct TurntableControls: View {
+    var compact = false
+    @EnvironmentObject private var player: PlayerEngine
+    @AppStorage(AnalogSettings.Key.enabled) private var enabled = true
+    @AppStorage(AnalogSettings.Key.speed) private var speed: VinylSpeed = .rpm33
+    @AppStorage(AnalogSettings.Key.autoSpeed) private var autoSpeed = true
+    @AppStorage(AnalogSettings.Key.pitch) private var pitch = 0.0
+    @AppStorage(AnalogSettings.Key.pitchRange) private var range: PitchRange = .narrow
+
+    var body: some View {
+        Picker("Turntable Speed", selection: $speed) {
+            ForEach(VinylSpeed.allCases) { Text($0.shortLabel).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .help("The turntable's speed selector. Play a record at another speed than it was cut at to hear it fast and high or slow and low.")
+        if let status = player.analogFXStatus, let record = status.recordSpeed {
+            Text(record == speed ? "This record is \(record.label): playing at its own speed."
+                 : "This record is \(record.label), playing at \(speed.label): \(Int(((status.rate - 1) * 100).rounded())) %.")
+                .font(.caption).foregroundStyle(record == speed ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.orange))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Toggle("Automatic speed (match each record)", isOn: $autoSpeed)
+        LabeledContent("Pitch") {
+            HStack {
+                Slider(value: Binding(get: { max(-range.fraction, min(range.fraction, pitch)) }, set: { pitch = $0 }),
+                       in: -range.fraction...range.fraction)
+                    .frame(width: compact ? 150 : 180)
+                Text(String(format: "%+.1f %%", pitch * 100))
+                    .monospacedDigit()
+                    .frame(width: 56, alignment: .trailing)
+                Button("0") { pitch = 0 }
+                    .help("Reset the pitch to 0")
+                    .disabled(pitch == 0)
+            }
+        }
+        .disabled(!enabled)
+        .accessibilityValue(String(format: "%+.1f percent", pitch * 100))
+        Picker("Pitch Range", selection: $range) {
+            ForEach(PitchRange.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+}
+
+/// The popover behind the player's vinyl / cassette button: on and off, how strong, the
+/// turntable's speed and pitch, and the condition of the record or tape.
+struct AnalogQuickControls: View {
+    let media: PhysicalMedia
+    @AppStorage(AnalogSettings.Key.enabled) private var enabled = true
+    @AppStorage(AnalogSettings.Key.pitch) private var pitch = 0.0
+    @AppStorage(AnalogSettings.Key.pitchRange) private var range: PitchRange = .narrow
+    @AppStorage(AnalogSettings.Key.motor) private var motor = true
+
+    var body: some View {
+        Form {
+            Toggle("\(media.shortLabel) sound effects", isOn: $enabled)
+            AnalogIntensitySlider()
+                .disabled(!enabled)
+            if media == .vinyl {
+                TurntableControls(compact: true)
+                    .disabled(!enabled)
+            } else {
+                LabeledContent("Pitch") {
+                    HStack {
+                        Slider(value: Binding(get: { max(-range.fraction, min(range.fraction, pitch)) }, set: { pitch = $0 }),
+                               in: -range.fraction...range.fraction)
+                            .frame(width: 150)
+                        Text(String(format: "%+.1f %%", pitch * 100)).monospacedDigit().frame(width: 56, alignment: .trailing)
+                        Button("0") { pitch = 0 }.disabled(pitch == 0)
+                    }
+                }
+                .disabled(!enabled)
+            }
+            Toggle(media == .vinyl ? "Motor start and brake" : "Tape start and stop", isOn: $motor)
+                .disabled(!enabled)
+            if media != .eightTrack {
+            LabeledContent(media == .vinyl ? "Record Condition" : "Tape Condition") {
+                Menu("Choose") {
+                    if media == .vinyl {
+                        ForEach(VinylCondition.allCases) { preset in Button(preset.label) { preset.apply() } }
+                    } else {
+                        ForEach(CassetteCondition.allCases) { preset in Button(preset.label) { preset.apply() } }
+                    }
+                }
+                .fixedSize()
+            }
+            .disabled(!enabled)
+            }
+            Text("Every effect has its own slider in Settings › Analog Emulation.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+        .frame(width: 400)
     }
 }
 

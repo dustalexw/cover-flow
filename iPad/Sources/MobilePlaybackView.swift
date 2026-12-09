@@ -282,6 +282,45 @@ struct MobileNowPlayingView: View {
             width: 44, height: 44)
         }.accessibilityLabel(player.isMuted ? "Unmute" : "Mute")
         Slider(value: $player.volume, in: 0...1).accessibilityLabel("Player volume")
+        if let status = player.analogFXStatus {
+          // Vinyl or cassette sound effects: lit while sounding, struck through when off.
+          Menu {
+            Toggle(
+              "Sound Effects",
+              isOn: Binding(
+                get: { status.enabled },
+                set: { UserDefaults.standard.set($0, forKey: AnalogSettings.Key.enabled) }))
+            if status.media == .vinyl {
+              Picker(
+                "Turntable Speed",
+                selection: Binding(
+                  get: { AnalogSettings.load().speed },
+                  set: { UserDefaults.standard.set($0.rawValue, forKey: AnalogSettings.Key.speed) })
+              ) {
+                ForEach(VinylSpeed.allCases) { Text($0.label).tag($0) }
+              }
+            }
+            Picker(
+              "Intensity",
+              selection: Binding(
+                get: { (AnalogSettings.load().intensity * 4).rounded() / 4 },
+                set: { UserDefaults.standard.set($0, forKey: AnalogSettings.Key.intensity) })
+            ) {
+              ForEach([0.5, 1.0, 1.5, 2.0, 3.0], id: \.self) { Text("\(Int($0 * 100)) %").tag($0) }
+            }
+            Button("Reset Pitch") { UserDefaults.standard.set(0.0, forKey: AnalogSettings.Key.pitch) }
+          } label: {
+            Image(systemName: status.media == .vinyl ? "record.circle" : status.media == .eightTrack ? "8.square" : "recordingtape")
+              .symbolRenderingMode(.hierarchical)
+              .foregroundStyle(status.sounding ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+              .overlay {
+                if !status.enabled { Rectangle().frame(width: 26, height: 2).rotationEffect(.degrees(-45)) }
+              }
+              .frame(width: 44, height: 44)
+          }
+          .accessibilityLabel("\(status.media.shortLabel) sound effects")
+          .accessibilityValue(status.enabled ? (status.sounding ? "On, playing" : "On, quiet") : "Off")
+        }
       }
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 12) {

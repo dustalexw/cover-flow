@@ -176,7 +176,7 @@ struct ArtworkDownloadView: View {
         self.currentImage = currentImage
         self.onUse = onUse; self.onUseExtras = onUseExtras; self.onRemoveExtras = onRemoveExtras
         self.onUseEdition = onUseEdition; self.currentEditionImage = currentEditionImage
-        _format = State(initialValue: onUseEdition != nil && (initialFormat == .vinyl || initialFormat == .cassette) ? initialFormat : .cd)
+        _format = State(initialValue: onUseEdition != nil && (initialFormat == .vinyl || initialFormat == .cassette || initialFormat == .eightTrack) ? initialFormat : .cd)
         _title = State(initialValue: MusicLookupClient.searchTitle(album.title)); _artist = State(initialValue: album.artist)
         _tab = State(initialValue: onUseExtras == nil ? .front : initialKind)
     }
@@ -184,7 +184,7 @@ struct ArtworkDownloadView: View {
     // MARK: What to look for
 
     /// Looking for a vinyl or cassette edition's artwork rather than the album's own.
-    private var isEdition: Bool { format == .vinyl || format == .cassette }
+    private var isEdition: Bool { format == .vinyl || format == .cassette || format == .eightTrack }
     private var kinds: [ArtworkKind] { isEdition ? [.front, .back, .disc] : onUseExtras == nil ? [.front] : ArtworkKind.allCases }
     /// One record or tape per edition; the CD's own discs otherwise.
     private var slotCount: Int { isEdition ? 1 : discCount }
@@ -194,6 +194,8 @@ struct ArtworkDownloadView: View {
         case (.vinyl, .disc): return "Record Label"
         case (.cassette, .front): return "J-Card"
         case (.cassette, .disc): return "Tape"
+        case (.eightTrack, .front): return "Cartridge Label"
+        case (.eightTrack, .disc): return "Cartridge"
         default: return kind.label
         }
     }
@@ -360,7 +362,7 @@ struct ArtworkDownloadView: View {
                 Text("Find Album Artwork").font(.title2.bold())
                 if onUseEdition != nil {
                     Picker("Edition", selection: $format) {
-                        ForEach([PhysicalMedia.cd, .vinyl, .cassette]) { Text($0.shortLabel).tag($0) }
+                        ForEach([PhysicalMedia.cd, .vinyl, .cassette, .eightTrack]) { Text($0.shortLabel).tag($0) }
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     .disabled(saving)

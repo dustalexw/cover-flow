@@ -124,6 +124,12 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
   album plays the cassette slides out and its reels turn: the left pack empties and
   the right one fills through the whole album, each turning at tape speed over its radius.
 
+- **8-Track:** the endless-loop cartridge: a black shell with grip ribs, the album on its
+  label above a strip naming the four programs, and the open end with the tape, pressure
+  pad and pinch roller. Turned over (F), it shows which songs are on each program. While
+  it plays, a row of program lamps lights the one playing, and a **Program** button beside
+  Play jumps to the next. Tag an album's genre "8-Track" for Auto to pick it.
+
 **Settings › Analog Emulation** adds the sound, on the playing album only:
 
 | | Default | |
@@ -132,6 +138,55 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
 | Dust & Scratches | 15 % | clicks and pops (up to 300 a minute) and one scratch ticking every turn |
 | Tape Hiss Level | 20 % | Type I (6–12 kHz, brightest), Type II CrO₂ or Type IV Metal |
 | Wow & Flutter | 10 % | 0.5–1.5 Hz wow up to 0.15 %, 5–12 Hz flutter up to 0.08 % |
+
+Each has finer controls too, plus one-click condition presets (vinyl: Mint, Good, Well
+Played, Thrift Store Find; cassette: Fresh from the Shrink-wrap, Played, Worn Out, Left
+on the Dashboard):
+
+| | Default | |
+|---|---|---|
+| Turntable Rumble | 50 % | rumble relative to the surface noise |
+| Crackle | 0 % | a fine, constant fizz under the clicks |
+| Warp | 35 % | pitch sway once a turn |
+| Groove Wear | 25 % | groove distortion; above 25 % the treble dulls too |
+| Stereo Width | 94 % | separation above the mono bass |
+| Cartridge | Moving Magnet | Moving Coil (detailed) or Ceramic (portable player) |
+| 78 RPM | | plays as shellac: mono, narrow and noisier |
+| Noise Reduction | Off | Dolby B (−10 dB hiss) or C (−20 dB), breathing with the music |
+| Flutter | 50 % | flutter relative to wow |
+| Saturation | 50 % | how hard the tape compresses |
+| Dropouts | 10 % | brief dull dips where the oxide is worn |
+| Head Azimuth Error | 30 % | the right channel lagging, dulling the treble in mono |
+| Tape Age | 0 % | treble lost to an old tape |
+| Print-Through Echo | 0 % | a faint echo of what played 1.2 s earlier |
+| Mains Hum | 0 % | ground-loop hum at 50 or 60 Hz, for either |
+
+Every sound slider goes to 200 %, and **Effect Intensity** (100 % is calibrated to real
+media; the default is 150 %, up to 300 %) scales them all at once.
+
+**The turntable.** The speed selector (33⅓ / 45 / 78) works like a real one: each record
+has its own speed (LPs 33⅓, four tracks or fewer 45, a "78" or "Shellac" genre 78), and
+playing it at another speed runs it fast and high or slow and low, surface noise and all.
+Automatic speed switches to each record's speed, as an automatic turntable does; pick
+another to hear the difference. The pitch fader goes ±8 %, ±16 % or ±50 % (cassettes get
+it too). Pressing Play spins the platter up and Pause brakes it to a stop, pitch sliding
+with it (a tape settles in a fraction of that). Distortion grows over the last part of
+each side, the arm lifts with a tick when the record stops, and after the last track the
+stylus rides the locked run-out groove for a few turns. A cassette turns over to side B
+halfway through the album with an auto-reverse clunk, and its deck's capstan motor and
+mechanism can be heard faintly underneath. An 8-track splits the album into four programs of equal
+length, so a program change can cut a song in two: the foil splice ticks, the head jumps
+with a ka-chunk and the music drops out a moment. It hisses more and sounds duller than
+a cassette (3¾ ips on a quarter of the tape's width), the neighbouring program bleeds
+through faintly, the head wanders between tracks, and the pinch roller chirps now and
+then; each has its own slider. Click the record or cassette button in the
+player for the speed selector, pitch, intensity and condition presets.
+
+The noise, clicks, scratching and hiss all follow the volume control, at the same level
+against the music whatever the volume. While a record or cassette is playing, a record
+or cassette button sits beside the volume control: lit while its sound effects are
+playing, faded while paused or muted, struck through when they're off. Click it to turn
+them off or on.
 
 **Hands on.** Grab the playing record (it's out of its sleeve while the album plays) and
 turn it: the music follows your hand both ways, back through what has played and forward
