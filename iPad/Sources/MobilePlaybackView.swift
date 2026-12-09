@@ -282,6 +282,22 @@ struct MobileNowPlayingView: View {
             width: 44, height: 44)
         }.accessibilityLabel(player.isMuted ? "Unmute" : "Mute")
         Slider(value: $player.volume, in: 0...1).accessibilityLabel("Player volume")
+        if let status = player.analogFXStatus {
+          // Vinyl or cassette sound effects: lit while sounding, struck through when off.
+          Button {
+            UserDefaults.standard.set(!status.enabled, forKey: AnalogSettings.Key.enabled)
+          } label: {
+            Image(systemName: status.media == .vinyl ? "record.circle" : "recordingtape")
+              .symbolRenderingMode(.hierarchical)
+              .foregroundStyle(status.sounding ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+              .overlay {
+                if !status.enabled { Rectangle().frame(width: 26, height: 2).rotationEffect(.degrees(-45)) }
+              }
+              .frame(width: 44, height: 44)
+          }
+          .accessibilityLabel(status.media == .vinyl ? "Vinyl sound effects" : "Cassette sound effects")
+          .accessibilityValue(status.enabled ? (status.sounding ? "On, playing" : "On, quiet") : "Off")
+        }
       }
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 12) {

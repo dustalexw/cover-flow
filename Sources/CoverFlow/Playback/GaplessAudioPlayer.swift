@@ -96,7 +96,10 @@ final class GaplessAudioPlayer {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
     }
 
-    private func updateVolume() { outputMixer.outputVolume = isMuted ? 0 : volume }
+    /// Volume is applied after the analog emulation, so vinyl noise, clicks, scratching and
+    /// tape hiss rise and fall with the music, and the emulation always works on the
+    /// music at full level (its saturation and groove distortion don't change with volume).
+    private func updateVolume() { engine.mainMixerNode.outputVolume = isMuted ? 0 : volume }
 
     /// Vinyl surface noise, clicks and tape hiss, wow and flutter (see AnalogFX.swift).
     func setAnalogFX(_ parameters: AnalogFXParameters) {

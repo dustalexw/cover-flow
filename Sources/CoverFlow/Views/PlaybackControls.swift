@@ -119,6 +119,39 @@ struct VolumeControl: View {
     }
 }
 
+/// Shows when the playing album is a vinyl record or a cassette and its sound effects
+/// (surface noise, clicks and scratching, or tape hiss and wow) are on. Lit while they're
+/// sounding, faded while paused or muted, struck through when switched off. Click to turn
+/// the effects off or on.
+struct AnalogFXIndicator: View {
+    var size: CGFloat = 28
+    @EnvironmentObject private var player: PlayerEngine
+    @AppStorage(AnalogSettings.Key.enabled) private var enabled = true
+
+    var body: some View {
+        if let status = player.analogFXStatus {
+            let name = status.media == .vinyl ? "Vinyl" : "Cassette"
+            Button { enabled.toggle() } label: {
+                Image(systemName: status.media == .vinyl ? "record.circle" : "recordingtape")
+                    .overlay {
+                        if !status.enabled {
+                            Rectangle().frame(width: size * 0.62, height: 1.5).rotationEffect(.degrees(-45))
+                        }
+                    }
+                    .opacity(status.enabled && !status.sounding ? 0.55 : 1)
+                    .animation(.easeInOut(duration: 0.25), value: status)
+            }
+            .buttonStyle(IconButtonStyle(size: size, active: status.sounding))
+            .help(status.enabled
+                  ? "\(name) sound effects are on\(status.sounding ? "" : " (quiet while paused or muted)") — click to turn them off"
+                  : "\(name) sound effects are off — click to turn them on")
+            .accessibilityLabel("\(name) sound effects")
+            .accessibilityValue(status.enabled ? (status.sounding ? "On, playing" : "On, quiet") : "Off")
+            .accessibilityHint(status.enabled ? "Turns them off" : "Turns them on")
+        }
+    }
+}
+
 /// The persistent player strip at the bottom of the main window.
 struct NowPlayingBar: View {
     @EnvironmentObject private var player: PlayerEngine
@@ -180,6 +213,7 @@ struct NowPlayingBar: View {
                 Spacer(minLength: 0)
 
                 HStack(spacing: 6) {
+                    AnalogFXIndicator()
                     VolumeControl(showSlider: wide)
                     Button { AppEnvironment.shared.lyricsWindow.show() } label: { Image(systemName: "text.quote") }
                         .buttonStyle(IconButtonStyle(size: 28))
@@ -197,7 +231,7 @@ struct NowPlayingBar: View {
                     .help("Album View — a resizable player for the current cover (⇧⌘A)")
                     .accessibilityLabel(albumView.isOpen ? "Close Album View" : "Open Album View")
                 }
-                .frame(width: wide ? 468 : (medium ? 378 : 288), alignment: .trailing)
+                .frame(width: wide ? 502 : (medium ? 412 : 322), alignment: .trailing)
             }
             .padding(.horizontal, 18)
             .frame(width: geo.size.width, height: geo.size.height)

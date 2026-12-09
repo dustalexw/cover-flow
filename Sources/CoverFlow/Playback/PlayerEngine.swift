@@ -21,7 +21,7 @@ private struct PlaybackSnapshot: Codable {
 /// The single source of truth for playback. Every view observes this, so state stays in sync.
 @MainActor
 final class PlayerEngine: ObservableObject {
-    @Published private(set) var queue: [UUID] = []
+    @Published private(set) var queue: [UUID] = [] { didSet { refreshAnalogFX() } }
     @Published private(set) var currentIndex: Int? { didSet { refreshAnalogFX() } }
     @Published private(set) var isPlaying = false { didSet { refreshAnalogFX() } }
     @Published private(set) var isBuffering = false
@@ -123,12 +123,19 @@ final class PlayerEngine: ObservableObject {
     /// The media the playing album is shown as (never `.auto`).
     var currentMedia: PhysicalMedia { analogSettings.media(for: currentAlbum) }
 
-    /// Points the analog emulation at the playing album's media, play state and volume.
+    /// What the vinyl / cassette indicator shows (nil for a CD or when nothing is loaded).
+    @Published private(set) var analogFXStatus: AnalogFXStatus?
+
+    /// Points the analog emulation at the playing album's media and play state, and
+    /// updates the indicator (which also follows mute and volume).
     func refreshAnalogFX() {
         let parameters = AnalogFXParameters.make(settings: analogSettings, media: currentMedia,
-                                                 playing: isPlaying, volume: isMuted ? 0 : volume,
+                                                 playing: isPlaying,
                                                  windSpeed: tapeWind.map { $0.direction * AnalogFXParameters.windSpeed } ?? 0,
                                                  scratching: isScratching)
+        let status = AnalogFXStatus.make(media: currentMedia, settings: analogSettings, parameters: parameters,
+                                         hasTrack: hasTrack, audible: !isMuted && volume > 0)
+        if status != analogFXStatus { analogFXStatus = status }
         guard parameters != appliedAnalogFX else { return }
         appliedAnalogFX = parameters
         player.setAnalogFX(parameters)

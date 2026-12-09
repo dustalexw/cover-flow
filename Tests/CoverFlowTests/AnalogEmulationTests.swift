@@ -58,24 +58,23 @@ final class AnalogEmulationTests: XCTestCase {
 
     func testParametersFollowMediaMasterToggleAndPlayback() {
         var settings = AnalogSettings()
-        XCTAssertFalse(AnalogFXParameters.make(settings: settings, media: .cd, playing: true, volume: 1).isActive)
+        XCTAssertFalse(AnalogFXParameters.make(settings: settings, media: .cd, playing: true).isActive)
 
-        let vinyl = AnalogFXParameters.make(settings: settings, media: .vinyl, playing: true, volume: 0.5)
+        let vinyl = AnalogFXParameters.make(settings: settings, media: .vinyl, playing: true)
         XCTAssertEqual(vinyl.surfaceNoise, 0.25, accuracy: 1e-6)
         XCTAssertEqual(vinyl.dust, 0.15, accuracy: 1e-6)
         XCTAssertEqual(vinyl.hiss, 0)
         XCTAssertEqual(vinyl.tapeColor, 0)
-        XCTAssertEqual(vinyl.outputGain, 0.5)
 
-        let tape = AnalogFXParameters.make(settings: settings, media: .cassette, playing: false, volume: 1)
+        let tape = AnalogFXParameters.make(settings: settings, media: .cassette, playing: false)
         XCTAssertEqual(tape.hiss, 0.2, accuracy: 1e-6)
         XCTAssertEqual(tape.tapeColor, 1)
         XCTAssertFalse(tape.noiseOn, "auto-mute silences noise while paused")
         settings.autoMute = false
-        XCTAssertTrue(AnalogFXParameters.make(settings: settings, media: .cassette, playing: false, volume: 1).noiseOn)
+        XCTAssertTrue(AnalogFXParameters.make(settings: settings, media: .cassette, playing: false).noiseOn)
 
         settings.enabled = false
-        XCTAssertFalse(AnalogFXParameters.make(settings: settings, media: .vinyl, playing: true, volume: 1).isActive)
+        XCTAssertFalse(AnalogFXParameters.make(settings: settings, media: .vinyl, playing: true).isActive)
     }
 
     // MARK: DSP
@@ -159,9 +158,6 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertEqual(dsp.noiseEnvelope, 0)
         XCTAssertEqual(after.left[13_000...].map { abs($0) }.max() ?? 1, 0, "silent once faded")
 
-        let muted = AnalogDSP()
-        muted.apply(AnalogFXParameters(surfaceNoise: 1, hiss: 1, noiseOn: true, outputGain: 0))
-        XCTAssertLessThan(rmsDB(run(muted, seconds: 1).left[24_000...]), -90)
     }
 
     /// Frequency of a 1 kHz tone, period by period, from its rising zero crossings.
@@ -234,9 +230,9 @@ final class AnalogEmulationTests: XCTestCase {
         }
         XCTAssertLessThan(top(.typeI), top(.typeIV) - 2)
         // And the two never colour a CD.
-        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .cd, playing: true, volume: 1).vinylColor, 0)
-        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: true, volume: 1).vinylColor, 1)
-        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .cassette, playing: true, volume: 1).vinylColor, 0)
+        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .cd, playing: true).vinylColor, 0)
+        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: true).vinylColor, 1)
+        XCTAssertEqual(AnalogFXParameters.make(settings: AnalogSettings(), media: .cassette, playing: true).vinylColor, 0)
     }
 
     // MARK: Cassette reels
@@ -407,11 +403,11 @@ final class AnalogEmulationTests: XCTestCase {
         dsp.apply(AnalogFXParameters(tapeColor: 1))
 
         var settings = AnalogSettings()
-        XCTAssertEqual(AnalogFXParameters.make(settings: settings, media: .cassette, playing: false, volume: 1, windSpeed: -16).windSpeed, -16)
+        XCTAssertEqual(AnalogFXParameters.make(settings: settings, media: .cassette, playing: false, windSpeed: -16).windSpeed, -16)
         settings.enabled = false
-        XCTAssertEqual(AnalogFXParameters.make(settings: settings, media: .cassette, playing: false, volume: 1, windSpeed: 16).windSpeed, 0)
+        XCTAssertEqual(AnalogFXParameters.make(settings: settings, media: .cassette, playing: false, windSpeed: 16).windSpeed, 0)
         settings.enabled = true
-        XCTAssertTrue(AnalogFXParameters.make(settings: settings, media: .vinyl, playing: false, volume: 1, scratching: true).noiseOn,
+        XCTAssertTrue(AnalogFXParameters.make(settings: settings, media: .vinyl, playing: false, scratching: true).noiseOn,
                       "surface noise keeps going under the hand")
     }
 
@@ -508,5 +504,25 @@ final class AnalogEmulationTests: XCTestCase {
         let made = AnalogFXAudioUnit.makeNode()
         XCTAssertNotNil(made)
         made?.kernel.update(AnalogFXParameters(hiss: 0.5, tapeColor: 1, noiseOn: true))
+    }
+
+    func testStatusShowsVinylAndCassetteOnlyWhenPlayingOne() {
+        let settings = AnalogSettings()
+        func status(_ media: PhysicalMedia, _ settings: AnalogSettings = AnalogSettings(), playing: Bool = true,
+                    hasTrack: Bool = true, audible: Bool = true) -> AnalogFXStatus? {
+            let p = AnalogFXParameters.make(settings: settings, media: media, playing: playing)
+            return AnalogFXStatus.make(media: media, settings: settings, parameters: p, hasTrack: hasTrack, audible: audible)
+        }
+        XCTAssertNil(status(.cd))
+        XCTAssertNil(status(.vinyl, hasTrack: false))
+        XCTAssertEqual(status(.vinyl), AnalogFXStatus(media: .vinyl, enabled: true, sounding: true))
+        XCTAssertEqual(status(.cassette, playing: false), AnalogFXStatus(media: .cassette, enabled: true, sounding: false),
+                       "auto-mute: paused tape is quiet")
+        XCTAssertEqual(status(.vinyl, audible: false), AnalogFXStatus(media: .vinyl, enabled: true, sounding: false),
+                       "muted or volume at zero")
+        var off = settings
+        off.enabled = false
+        XCTAssertEqual(status(.cassette, off), AnalogFXStatus(media: .cassette, enabled: false, sounding: false),
+                       "still shown, so the effects can be turned back on")
     }
 }

@@ -133,6 +133,12 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
 | Tape Hiss Level | 20 % | Type I (6–12 kHz, brightest), Type II CrO₂ or Type IV Metal |
 | Wow & Flutter | 10 % | 0.5–1.5 Hz wow up to 0.15 %, 5–12 Hz flutter up to 0.08 % |
 
+The noise, clicks, scratching and hiss all follow the volume control, at the same level
+against the music whatever the volume. While a record or cassette is playing, a record
+or cassette button sits beside the volume control: lit while its sound effects are
+playing, faded while paused or muted, struck through when they're off. Click it to turn
+them off or on.
+
 **Hands on.** Grab the playing record (it's out of its sleeve while the album plays) and
 turn it: the music follows your hand both ways, back through what has played and forward
 up to ten seconds past where you grabbed it, and plays on from wherever you let go. It

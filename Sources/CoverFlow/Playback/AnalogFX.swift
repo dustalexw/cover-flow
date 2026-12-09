@@ -208,8 +208,6 @@ struct AnalogFXParameters: Equatable, Sendable {
     /// Whether noise should sound: playing, or paused with auto-mute off.
     var noiseOn = false
     var fadeSeconds: Double = AnalogSettings.Default.fadeSeconds
-    /// Player volume (0 when muted), so the noise follows the volume control.
-    var outputGain: Float = 1
     /// Tape winding: signed multiple of play speed (+16 fast forward, −16 rewind), 0 when not.
     var windSpeed: Double = 0
     /// The record is held by hand; noise keeps going although the player is paused.
@@ -218,7 +216,9 @@ struct AnalogFXParameters: Equatable, Sendable {
     /// How much faster than playing the tape winds.
     static let windSpeed = 16.0
 
-    static func make(settings: AnalogSettings, media: PhysicalMedia, playing: Bool, volume: Float,
+    /// The player's volume isn't part of this: it is applied after the emulation (see
+    /// GaplessAudioPlayer.updateVolume), so every sound here follows it like the music does.
+    static func make(settings: AnalogSettings, media: PhysicalMedia, playing: Bool,
                      windSpeed: Double = 0, scratching: Bool = false) -> AnalogFXParameters {
         var p = AnalogFXParameters()
         p.scratching = scratching
@@ -227,7 +227,6 @@ struct AnalogFXParameters: Equatable, Sendable {
         p.tapeType = settings.tapeType
         p.fadeSeconds = max(0.02, min(3, settings.fadeSeconds))
         p.noiseOn = playing || scratching || !settings.autoMute
-        p.outputGain = max(0, min(1, volume))
         guard settings.enabled else { return p }
         func unit(_ v: Double) -> Float { Float(max(0, min(1, v))) }
         switch media {
@@ -246,6 +245,26 @@ struct AnalogFXParameters: Equatable, Sendable {
     }
 
     var isActive: Bool { surfaceNoise > 0 || dust > 0 || hiss > 0 || wowFlutter > 0 || tapeColor > 0 || vinylColor > 0 }
+}
+
+/// What the vinyl / cassette indicator in the player shows.
+struct AnalogFXStatus: Equatable, Sendable {
+    /// Vinyl or cassette (never CD or auto).
+    var media: PhysicalMedia
+    /// The emulation is switched on (Settings ▸ Analog Emulation, or the indicator itself).
+    var enabled: Bool
+    /// Its sound is in the output right now: noise playing (or scratching, or winding)
+    /// and the player not muted or at zero volume.
+    var sounding: Bool
+
+    /// nil when there's nothing to show: no track, or a CD.
+    static func make(media: PhysicalMedia, settings: AnalogSettings, parameters: AnalogFXParameters,
+                     hasTrack: Bool, audible: Bool) -> AnalogFXStatus? {
+        guard hasTrack, media == .vinyl || media == .cassette else { return nil }
+        let on = settings.enabled && parameters.isActive
+        let making = parameters.noiseOn || parameters.windSpeed != 0 || parameters.scratching
+        return AnalogFXStatus(media: media, enabled: settings.enabled, sounding: on && making && audible)
+    }
 }
 
 // MARK: - DSP
@@ -336,7 +355,7 @@ final class AnalogDSP {
     private(set) var parameters = AnalogFXParameters()
 
     // Smoothed amounts.
-    private var surface: Float = 0, dust: Float = 0, hiss: Float = 0, wow: Float = 0, color: Float = 0, gain: Float = 1
+    private var surface: Float = 0, dust: Float = 0, hiss: Float = 0, wow: Float = 0, color: Float = 0
     private var vinyl: Float = 0
 
     // Tape: the playback head's low-frequency bump, treble that saturates first
@@ -450,7 +469,7 @@ final class AnalogDSP {
     }
     private var windCharacter = WindCharacter()
 
-    // Level calibration: each noise at 100 % (before the player volume).
+    // Level calibration: each noise at 100 % (the player volume is applied after this unit).
     static let rumbleGain: Float = 0.22       // ≈ −40 dBFS RMS, 20–40 Hz
     static let dragGain: Float = 0.022        // ≈ −40 dBFS RMS surface friction
     static let hissGain: Float = 0.0077       // ≈ −40 dBFS RMS for Type I
@@ -648,7 +667,6 @@ final class AnalogDSP {
             wow += (p.wowFlutter - wow) * k
             color += (p.tapeColor - color) * k
             vinyl += (p.vinylColor - vinyl) * k
-            gain += (p.outputGain - gain) * k
             if noiseEnvelope < envelopeTarget { noiseEnvelope = min(envelopeTarget, noiseEnvelope + fadeStep) }
             else if noiseEnvelope > envelopeTarget { noiseEnvelope = max(envelopeTarget, noiseEnvelope - fadeStep) }
 
@@ -919,8 +937,8 @@ final class AnalogDSP {
                 ml += motor + rush * 0.85 + air + squeal
                 mr += motor + rush + air * 0.9 + squeal * 0.8
             }
-            left[i] = l + (nl * envelope + ml) * gain
-            right[i] = r + (nr * envelope + mr) * gain
+            left[i] = l + nl * envelope + ml
+            right[i] = r + nr * envelope + mr
         }
     }
 
