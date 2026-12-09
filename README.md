@@ -133,6 +133,28 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
 | Tape Hiss Level | 20 % | Type I (6–12 kHz, brightest), Type II CrO₂ or Type IV Metal |
 | Wow & Flutter | 10 % | 0.5–1.5 Hz wow up to 0.15 %, 5–12 Hz flutter up to 0.08 % |
 
+Each has finer controls too, plus one-click condition presets (vinyl: Mint, Good, Well
+Played, Thrift Store Find; cassette: Fresh from the Shrink-wrap, Played, Worn Out, Left
+on the Dashboard):
+
+| | Default | |
+|---|---|---|
+| Turntable Rumble | 50 % | rumble relative to the surface noise |
+| Crackle | 0 % | a fine, constant fizz under the clicks |
+| Warp | 35 % | pitch sway once a turn |
+| Groove Wear | 25 % | groove distortion; above 25 % the treble dulls too |
+| Stereo Width | 94 % | separation above the mono bass |
+| Cartridge | Moving Magnet | Moving Coil (detailed) or Ceramic (portable player) |
+| 78 RPM | | plays as shellac: mono, narrow and noisier |
+| Noise Reduction | Off | Dolby B (−10 dB hiss) or C (−20 dB), breathing with the music |
+| Flutter | 50 % | flutter relative to wow |
+| Saturation | 50 % | how hard the tape compresses |
+| Dropouts | 10 % | brief dull dips where the oxide is worn |
+| Head Azimuth Error | 30 % | the right channel lagging, dulling the treble in mono |
+| Tape Age | 0 % | treble lost to an old tape |
+| Print-Through Echo | 0 % | a faint echo of what played 1.2 s earlier |
+| Mains Hum | 0 % | ground-loop hum at 50 or 60 Hz, for either |
+
 The noise, clicks, scratching and hiss all follow the volume control, at the same level
 against the music whatever the volume. While a record or cassette is playing, a record
 or cassette button sits beside the volume control: lit while its sound effects are

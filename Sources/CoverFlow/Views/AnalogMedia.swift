@@ -556,7 +556,7 @@ private struct VinylLabel: View {
 
     private var ringText: String {
         let list = tracks.prefix(14).enumerated().map { "\($0.offset + 1). \($0.element.title)" }.joined(separator: "  ·  ")
-        let head = "SIDE A  ·  \(speed == .rpm33 ? "33⅓" : "45") RPM  ·  "
+        let head = "SIDE A  ·  \(speed == .rpm33 ? "33⅓" : speed.rawValue) RPM  ·  "
         return head + (list.isEmpty ? album.title : list) + "  ·  "
     }
 
@@ -1155,6 +1155,32 @@ struct AnalogEmulationSettings: View {
     @AppStorage(AnalogSettings.Key.cased) private var cased = true
     @AppStorage(AnalogSettings.Key.autoMute) private var autoMute = true
     @AppStorage(AnalogSettings.Key.fadeSeconds) private var fadeSeconds = AnalogSettings.Default.fadeSeconds
+    @AppStorage(AnalogSettings.Key.rumble) private var rumble = AnalogSettings.Default.rumble
+    @AppStorage(AnalogSettings.Key.crackle) private var crackle = AnalogSettings.Default.crackle
+    @AppStorage(AnalogSettings.Key.warp) private var warp = AnalogSettings.Default.warp
+    @AppStorage(AnalogSettings.Key.grooveWear) private var grooveWear = AnalogSettings.Default.grooveWear
+    @AppStorage(AnalogSettings.Key.stereoWidth) private var stereoWidth = AnalogSettings.Default.stereoWidth
+    @AppStorage(AnalogSettings.Key.cartridge) private var cartridge: Cartridge = .movingMagnet
+    @AppStorage(AnalogSettings.Key.needleDrop) private var needleDrop = true
+    @AppStorage(AnalogSettings.Key.flutter) private var flutter = AnalogSettings.Default.flutter
+    @AppStorage(AnalogSettings.Key.saturation) private var saturation = AnalogSettings.Default.saturation
+    @AppStorage(AnalogSettings.Key.dropouts) private var dropouts = AnalogSettings.Default.dropouts
+    @AppStorage(AnalogSettings.Key.azimuth) private var azimuth = AnalogSettings.Default.azimuth
+    @AppStorage(AnalogSettings.Key.tapeAge) private var tapeAge = AnalogSettings.Default.tapeAge
+    @AppStorage(AnalogSettings.Key.printThrough) private var printThrough = AnalogSettings.Default.printThrough
+    @AppStorage(AnalogSettings.Key.noiseReduction) private var noiseReduction: NoiseReduction = .off
+    @AppStorage(AnalogSettings.Key.hum) private var hum = AnalogSettings.Default.hum
+    @AppStorage(AnalogSettings.Key.humFrequency) private var humFrequency: HumFrequency = .hz60
+
+    /// The current values, for showing which condition preset they match.
+    private var current: AnalogSettings {
+        var s = AnalogSettings()
+        s.surfaceNoise = surfaceNoise; s.dust = dust; s.rumble = rumble; s.crackle = crackle; s.warp = warp
+        s.grooveWear = grooveWear
+        s.hiss = hiss; s.wowFlutter = wowFlutter; s.flutter = flutter; s.saturation = saturation
+        s.dropouts = dropouts; s.azimuth = azimuth; s.tapeAge = tapeAge
+        return s
+    }
 
     var body: some View {
         Section("Analog Emulation") {
@@ -1168,10 +1194,31 @@ struct AnalogEmulationSettings: View {
         }
 
         Section("Vinyl") {
-            percentSlider("Surface Noise / Rumble", value: $surfaceNoise, reset: AnalogSettings.Default.surfaceNoise)
-                .disabled(!enabled)
-            percentSlider("Dust & Scratches (Clicks/Pops)", value: $dust, reset: AnalogSettings.Default.dust)
-                .disabled(!enabled)
+            Group {
+                LabeledContent("Record Condition") {
+                    Menu(VinylCondition.matching(current)?.label ?? "Custom") {
+                        ForEach(VinylCondition.allCases) { preset in
+                            Button(preset.label) { preset.apply() }
+                        }
+                    }
+                    .fixedSize()
+                }
+                percentSlider("Surface Noise", value: $surfaceNoise, reset: AnalogSettings.Default.surfaceNoise)
+                percentSlider("Turntable Rumble", value: $rumble, reset: AnalogSettings.Default.rumble)
+                percentSlider("Dust & Scratches (Clicks/Pops)", value: $dust, reset: AnalogSettings.Default.dust)
+                percentSlider("Crackle", value: $crackle, reset: AnalogSettings.Default.crackle)
+                percentSlider("Warp", value: $warp, reset: AnalogSettings.Default.warp)
+                percentSlider("Groove Wear", value: $grooveWear, reset: AnalogSettings.Default.grooveWear)
+                percentSlider("Stereo Width", value: $stereoWidth, reset: AnalogSettings.Default.stereoWidth)
+                Picker("Cartridge", selection: $cartridge) {
+                    ForEach(Cartridge.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle("Needle drop when a record starts", isOn: $needleDrop)
+            }
+            .disabled(!enabled)
+            Text("Rumble rides on the surface noise. Crackle is a fine, constant fizz under the clicks. Warp sways the pitch once a turn; past 25 % groove wear also dulls the treble. 78 RPM plays as shellac: mono, narrow and noisier.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Picker("Vinyl Rotation Speed", selection: $speed) {
                 ForEach(VinylSpeed.allCases) { Text($0.label).tag($0) }
             }
@@ -1187,20 +1234,51 @@ struct AnalogEmulationSettings: View {
         }
 
         Section("Cassette") {
-            percentSlider("Tape Hiss Level", value: $hiss, reset: AnalogSettings.Default.hiss)
-                .disabled(!enabled)
-            Picker("Tape Type Profile", selection: $tapeType) {
-                ForEach(TapeType.allCases) { Text($0.label).tag($0) }
+            Group {
+                LabeledContent("Tape Condition") {
+                    Menu(CassetteCondition.matching(current)?.label ?? "Custom") {
+                        ForEach(CassetteCondition.allCases) { preset in
+                            Button(preset.label) { preset.apply() }
+                        }
+                    }
+                    .fixedSize()
+                }
+                percentSlider("Tape Hiss Level", value: $hiss, reset: AnalogSettings.Default.hiss)
+                Picker("Noise Reduction", selection: $noiseReduction) {
+                    ForEach(NoiseReduction.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Tape Type Profile", selection: $tapeType) {
+                    ForEach(TapeType.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.radioGroup)
+                percentSlider("Wow & Flutter (Wear & Age)", value: $wowFlutter, reset: AnalogSettings.Default.wowFlutter)
+                percentSlider("Flutter (vs. Wow)", value: $flutter, reset: AnalogSettings.Default.flutter)
+                percentSlider("Saturation", value: $saturation, reset: AnalogSettings.Default.saturation)
+                percentSlider("Dropouts", value: $dropouts, reset: AnalogSettings.Default.dropouts)
+                percentSlider("Head Azimuth Error", value: $azimuth, reset: AnalogSettings.Default.azimuth)
+                percentSlider("Tape Age (Treble Loss)", value: $tapeAge, reset: AnalogSettings.Default.tapeAge)
+                percentSlider("Print-Through Echo", value: $printThrough, reset: AnalogSettings.Default.printThrough)
             }
-            .pickerStyle(.radioGroup)
             .disabled(!enabled)
-            percentSlider("Wow & Flutter (Wear & Age)", value: $wowFlutter, reset: AnalogSettings.Default.wowFlutter)
-                .disabled(!enabled)
             Picker("Shell", selection: $shell) {
                 ForEach(CassetteShell.allCases) { Text($0.label).tag($0) }
             }
             Toggle("Keep cassettes in their cases", isOn: $cased)
-            Text("Type I tapes hiss the most, brightest around 6–12 kHz; chrome and metal are quieter. Every cassette is gently saturated and rolled off above 15 kHz.")
+            Text("Type I tapes hiss the most, brightest around 6–12 kHz; chrome and metal are quieter. Dolby B takes hiss down 10 dB and Dolby C 20 dB, letting a little back under loud music. Dropouts are brief dull dips where the oxide has worn; print-through is a faint echo of what played a second earlier.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Section("Deck") {
+            percentSlider("Mains Hum", value: $hum, reset: AnalogSettings.Default.hum)
+                .disabled(!enabled)
+            Picker("Mains Frequency", selection: $humFrequency) {
+                ForEach(HumFrequency.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!enabled || hum == 0)
+            Text("A ground-loop hum from the turntable or deck, on 50 Hz (Europe, most of the world) or 60 Hz (North America) mains.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -47,11 +47,68 @@ enum PhysicalMedia: String, CaseIterable, Identifiable, Codable, Sendable {
 
 enum VinylSpeed: String, CaseIterable, Identifiable, Sendable {
     case rpm33 = "33", rpm45 = "45"
+    /// A shellac 78: mono, narrow-band and noisier.
+    case rpm78 = "78"
     var id: String { rawValue }
-    var label: String { self == .rpm33 ? "33⅓ RPM" : "45 RPM" }
-    var rpm: Double { self == .rpm33 ? 100.0 / 3.0 : 45 }
-    /// Seconds per turn: 1.8 s at 33⅓, 1.33 s at 45.
+    var label: String {
+        switch self {
+        case .rpm33: return "33⅓ RPM"
+        case .rpm45: return "45 RPM"
+        case .rpm78: return "78 RPM"
+        }
+    }
+    var rpm: Double {
+        switch self {
+        case .rpm33: return 100.0 / 3.0
+        case .rpm45: return 45
+        case .rpm78: return 78
+        }
+    }
+    /// Seconds per turn: 1.8 s at 33⅓, 1.33 s at 45, 0.77 s at 78.
     var rotationSeconds: Double { 60 / rpm }
+}
+
+/// The pickup on the tone arm, which sets the record's tone.
+enum Cartridge: String, CaseIterable, Identifiable, Sendable {
+    case movingMagnet, movingCoil, ceramic
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .movingMagnet: return "Moving Magnet (warm)"
+        case .movingCoil: return "Moving Coil (detailed)"
+        case .ceramic: return "Ceramic (portable player)"
+        }
+    }
+    /// Low shelf-ish bump (dB at ~110 Hz), presence peak (dB, Hz, Q), top cut-off (Hz),
+    /// and how much more groove distortion it adds.
+    var bassDB: Double { self == .movingMagnet ? 1.2 : self == .movingCoil ? 0 : -3 }
+    var presence: (db: Double, frequency: Double, q: Double) {
+        switch self {
+        case .movingMagnet: return (1.5, 11_000, 1.2)
+        case .movingCoil: return (2.5, 14_000, 0.9)
+        case .ceramic: return (4, 3_200, 0.8)
+        }
+    }
+    var topCutoff: Double { self == .movingMagnet ? 18_500 : self == .movingCoil ? 21_000 : 8_000 }
+    var distortion: Float { self == .ceramic ? 2.5 : self == .movingCoil ? 0.8 : 1 }
+}
+
+/// Cassette noise reduction: less hiss, which then rises and falls with the music
+/// ("breathing"), as a real deck's does.
+enum NoiseReduction: String, CaseIterable, Identifiable, Sendable {
+    case off, dolbyB, dolbyC
+    var id: String { rawValue }
+    var label: String { self == .off ? "Off" : self == .dolbyB ? "Dolby B" : "Dolby C" }
+    /// Hiss left at rest: −10 dB for B, −20 dB for C.
+    var hissFloor: Float { self == .off ? 1 : self == .dolbyB ? 0.32 : 0.1 }
+}
+
+/// The mains frequency a ground-loop hum sits on.
+enum HumFrequency: String, CaseIterable, Identifiable, Sendable {
+    case hz50 = "50", hz60 = "60"
+    var id: String { rawValue }
+    var label: String { self == .hz50 ? "50 Hz" : "60 Hz" }
+    var hertz: Double { self == .hz50 ? 50 : 60 }
 }
 
 enum TapeType: String, CaseIterable, Identifiable, Sendable {
@@ -111,6 +168,25 @@ struct AnalogSettings: Equatable {
         static let cased = "analog.cassette.cased"
         static let autoMute = "analog.autoMute"
         static let fadeSeconds = "analog.fadeSeconds"
+        // Vinyl sound
+        static let rumble = "analog.vinyl.rumble"
+        static let crackle = "analog.vinyl.crackle"
+        static let warp = "analog.vinyl.warp"
+        static let grooveWear = "analog.vinyl.grooveWear"
+        static let stereoWidth = "analog.vinyl.stereoWidth"
+        static let cartridge = "analog.vinyl.cartridge"
+        static let needleDrop = "analog.vinyl.needleDrop"
+        // Cassette sound
+        static let flutter = "analog.cassette.flutter"
+        static let saturation = "analog.cassette.saturation"
+        static let dropouts = "analog.cassette.dropouts"
+        static let azimuth = "analog.cassette.azimuth"
+        static let tapeAge = "analog.cassette.tapeAge"
+        static let printThrough = "analog.cassette.printThrough"
+        static let noiseReduction = "analog.cassette.noiseReduction"
+        // Both
+        static let hum = "analog.hum"
+        static let humFrequency = "analog.humFrequency"
     }
 
     enum Default {
@@ -119,6 +195,18 @@ struct AnalogSettings: Equatable {
         static let hiss = 0.20
         static let wowFlutter = 0.10
         static let fadeSeconds = 0.5
+        static let rumble = 0.5
+        static let crackle = 0.0
+        static let warp = 0.35
+        static let grooveWear = 0.25
+        static let stereoWidth = 0.94
+        static let flutter = 0.5
+        static let saturation = 0.5
+        static let dropouts = 0.10
+        static let azimuth = 0.3
+        static let tapeAge = 0.0
+        static let printThrough = 0.0
+        static let hum = 0.0
     }
 
     var media: PhysicalMedia = .cd
@@ -132,6 +220,22 @@ struct AnalogSettings: Equatable {
     var wowFlutter = Default.wowFlutter
     var autoMute = true
     var fadeSeconds = Default.fadeSeconds
+    var rumble = Default.rumble
+    var crackle = Default.crackle
+    var warp = Default.warp
+    var grooveWear = Default.grooveWear
+    var stereoWidth = Default.stereoWidth
+    var cartridge: Cartridge = .movingMagnet
+    var needleDrop = true
+    var flutter = Default.flutter
+    var saturation = Default.saturation
+    var dropouts = Default.dropouts
+    var azimuth = Default.azimuth
+    var tapeAge = Default.tapeAge
+    var printThrough = Default.printThrough
+    var noiseReduction: NoiseReduction = .off
+    var hum = Default.hum
+    var humFrequency: HumFrequency = .hz60
 
     static func load(_ defaults: UserDefaults = .standard) -> AnalogSettings {
         func number(_ key: String, _ fallback: Double) -> Double {
@@ -150,6 +254,22 @@ struct AnalogSettings: Equatable {
         s.wowFlutter = number(Key.wowFlutter, Default.wowFlutter)
         s.autoMute = defaults.object(forKey: Key.autoMute) as? Bool ?? true
         s.fadeSeconds = number(Key.fadeSeconds, Default.fadeSeconds)
+        s.rumble = number(Key.rumble, Default.rumble)
+        s.crackle = number(Key.crackle, Default.crackle)
+        s.warp = number(Key.warp, Default.warp)
+        s.grooveWear = number(Key.grooveWear, Default.grooveWear)
+        s.stereoWidth = number(Key.stereoWidth, Default.stereoWidth)
+        s.cartridge = defaults.string(forKey: Key.cartridge).flatMap(Cartridge.init) ?? .movingMagnet
+        s.needleDrop = defaults.object(forKey: Key.needleDrop) as? Bool ?? true
+        s.flutter = number(Key.flutter, Default.flutter)
+        s.saturation = number(Key.saturation, Default.saturation)
+        s.dropouts = number(Key.dropouts, Default.dropouts)
+        s.azimuth = number(Key.azimuth, Default.azimuth)
+        s.tapeAge = number(Key.tapeAge, Default.tapeAge)
+        s.printThrough = number(Key.printThrough, Default.printThrough)
+        s.noiseReduction = defaults.string(forKey: Key.noiseReduction).flatMap(NoiseReduction.init) ?? .off
+        s.hum = number(Key.hum, Default.hum)
+        s.humFrequency = defaults.string(forKey: Key.humFrequency).flatMap(HumFrequency.init) ?? .hz60
         return s
     }
 
@@ -186,6 +306,80 @@ struct AnalogSettings: Equatable {
     }
 }
 
+// MARK: - Condition presets
+
+/// One-click settings for how worn a record is. Writes the vinyl sound sliders.
+enum VinylCondition: String, CaseIterable, Identifiable, Sendable {
+    case mint, good, worn, thrift
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .mint: return "Mint"
+        case .good: return "Good (Default)"
+        case .worn: return "Well Played"
+        case .thrift: return "Thrift Store Find"
+        }
+    }
+    /// Surface noise, dust, rumble, crackle, warp, groove wear.
+    var values: [String: Double] {
+        typealias K = AnalogSettings.Key
+        let v: (Double, Double, Double, Double, Double, Double)
+        switch self {
+        case .mint: v = (0.08, 0.04, 0.3, 0, 0.1, 0.1)
+        case .good: v = (0.25, 0.15, 0.5, 0, 0.35, 0.25)
+        case .worn: v = (0.45, 0.4, 0.6, 0.3, 0.55, 0.55)
+        case .thrift: v = (0.7, 0.7, 0.75, 0.65, 0.8, 0.85)
+        }
+        return [K.surfaceNoise: v.0, K.dust: v.1, K.rumble: v.2, K.crackle: v.3, K.warp: v.4, K.grooveWear: v.5]
+    }
+    func apply(to defaults: UserDefaults = .standard) {
+        for (key, value) in values { defaults.set(value, forKey: key) }
+    }
+    /// The preset the current settings match, if any.
+    static func matching(_ settings: AnalogSettings) -> VinylCondition? {
+        let current: [String: Double] = [AnalogSettings.Key.surfaceNoise: settings.surfaceNoise, AnalogSettings.Key.dust: settings.dust,
+                                         AnalogSettings.Key.rumble: settings.rumble, AnalogSettings.Key.crackle: settings.crackle,
+                                         AnalogSettings.Key.warp: settings.warp, AnalogSettings.Key.grooveWear: settings.grooveWear]
+        return allCases.first { preset in preset.values.allSatisfy { abs((current[$0.key] ?? -1) - $0.value) < 0.005 } }
+    }
+}
+
+/// One-click settings for how worn a tape (and the deck) is. Writes the cassette sound sliders.
+enum CassetteCondition: String, CaseIterable, Identifiable, Sendable {
+    case fresh, played, worn, dashboard
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .fresh: return "Fresh from the Shrink-wrap"
+        case .played: return "Played (Default)"
+        case .worn: return "Worn Out"
+        case .dashboard: return "Left on the Dashboard"
+        }
+    }
+    /// Hiss, wow, flutter, saturation, dropouts, azimuth, tape age.
+    var values: [String: Double] {
+        typealias K = AnalogSettings.Key
+        let v: (Double, Double, Double, Double, Double, Double, Double)
+        switch self {
+        case .fresh: v = (0.12, 0.04, 0.4, 0.4, 0, 0.1, 0)
+        case .played: v = (0.2, 0.1, 0.5, 0.5, 0.1, 0.3, 0)
+        case .worn: v = (0.35, 0.3, 0.6, 0.65, 0.35, 0.55, 0.4)
+        case .dashboard: v = (0.45, 0.6, 0.8, 0.8, 0.55, 0.8, 0.65)
+        }
+        return [K.hiss: v.0, K.wowFlutter: v.1, K.flutter: v.2, K.saturation: v.3, K.dropouts: v.4, K.azimuth: v.5, K.tapeAge: v.6]
+    }
+    func apply(to defaults: UserDefaults = .standard) {
+        for (key, value) in values { defaults.set(value, forKey: key) }
+    }
+    static func matching(_ settings: AnalogSettings) -> CassetteCondition? {
+        typealias K = AnalogSettings.Key
+        let current: [String: Double] = [K.hiss: settings.hiss, K.wowFlutter: settings.wowFlutter, K.flutter: settings.flutter,
+                                         K.saturation: settings.saturation, K.dropouts: settings.dropouts,
+                                         K.azimuth: settings.azimuth, K.tapeAge: settings.tapeAge]
+        return allCases.first { preset in preset.values.allSatisfy { abs((current[$0.key] ?? -1) - $0.value) < 0.005 } }
+    }
+}
+
 // MARK: - Parameters handed to the audio thread
 
 struct AnalogFXParameters: Equatable, Sendable {
@@ -213,6 +407,40 @@ struct AnalogFXParameters: Equatable, Sendable {
     /// The record is held by hand; noise keeps going although the player is paused.
     var scratching = false
 
+    // Finer control. Each scale is 1 for the standard sound.
+    /// Turntable rumble, relative to the surface noise.
+    var rumbleScale: Float = 1
+    /// A fine, continuous crackle under the clicks, 0…1.
+    var crackle: Float = 0
+    /// How warped the record is (pitch sway once a turn).
+    var warpScale: Float = 1
+    /// Groove distortion, and past the standard amount (0…1) the treble a worn groove loses.
+    var grooveWear: Float = 1
+    var trebleWear: Float = 0
+    /// Stereo kept above the mono bass (0 mono … 1 full).
+    var stereoWidth: Float = 0.94
+    var cartridge: Cartridge = .movingMagnet
+    /// A 78: mono, narrow-band, noisier.
+    var shellac = false
+    /// The thump and tick when a record starts.
+    var needleDrop = true
+    /// Flutter relative to wow.
+    var flutterScale: Float = 1
+    /// How hard the tape saturates.
+    var saturationScale: Float = 1
+    /// How often worn oxide drops out, 0…1.
+    var dropouts: Float = 0
+    /// How far the head is off azimuth.
+    var azimuthScale: Float = 1
+    /// Treble lost to an old, stretched tape, 0…1.
+    var tapeAge: Float = 0
+    /// A faint echo of what played a second ago, bled through from the next layer of tape, 0…1.
+    var printThrough: Float = 0
+    var noiseReduction: NoiseReduction = .off
+    /// Ground-loop hum, 0…1, and its mains frequency.
+    var hum: Float = 0
+    var humFrequency: Double = 60
+
     /// How much faster than playing the tape winds.
     static let windSpeed = 16.0
 
@@ -229,18 +457,38 @@ struct AnalogFXParameters: Equatable, Sendable {
         p.noiseOn = playing || scratching || !settings.autoMute
         guard settings.enabled else { return p }
         func unit(_ v: Double) -> Float { Float(max(0, min(1, v))) }
+        func scale(_ v: Double, standard: Double) -> Float { Float(max(0, min(1, v)) / standard) }
         switch media {
         case .vinyl:
             p.surfaceNoise = unit(settings.surfaceNoise)
             p.dust = unit(settings.dust)
             p.vinylColor = 1
+            p.rumbleScale = scale(settings.rumble, standard: AnalogSettings.Default.rumble)
+            p.crackle = unit(settings.crackle)
+            p.warpScale = scale(settings.warp, standard: AnalogSettings.Default.warp)
+            p.grooveWear = scale(settings.grooveWear, standard: AnalogSettings.Default.grooveWear)
+            p.trebleWear = unit((settings.grooveWear - AnalogSettings.Default.grooveWear) / (1 - AnalogSettings.Default.grooveWear))
+            p.stereoWidth = unit(settings.stereoWidth)
+            p.cartridge = settings.cartridge
+            p.shellac = settings.speed == .rpm78
+            p.needleDrop = settings.needleDrop
+            p.hum = unit(settings.hum)
         case .cassette:
             p.hiss = unit(settings.hiss)
             p.wowFlutter = unit(settings.wowFlutter)
             p.tapeColor = 1
+            p.flutterScale = scale(settings.flutter, standard: AnalogSettings.Default.flutter)
+            p.saturationScale = scale(settings.saturation, standard: AnalogSettings.Default.saturation)
+            p.dropouts = unit(settings.dropouts)
+            p.azimuthScale = scale(settings.azimuth, standard: AnalogSettings.Default.azimuth)
+            p.tapeAge = unit(settings.tapeAge)
+            p.printThrough = unit(settings.printThrough)
+            p.noiseReduction = settings.noiseReduction
+            p.hum = unit(settings.hum)
         case .cd, .auto:
             break
         }
+        p.humFrequency = settings.humFrequency.hertz
         return p
     }
 
@@ -364,6 +612,7 @@ final class AnalogDSP {
     private var headBump = (Biquad(), Biquad()), tapeSubsonic = (Biquad(), Biquad())
     private var preEmphasis = (Biquad(), Biquad()), deEmphasis = (Biquad(), Biquad())
     private var rollOffType: TapeType?
+    private var rollOffAge: Float = 0
     private var azimuth = 0.0
     private var dropoutPhase = 0.0, dropoutStep = 0.0
     private var dropoutDepth: (Float, Float) = (0, 0)
@@ -372,6 +621,16 @@ final class AnalogDSP {
     // Vinyl: pickup tone, mono bass, groove distortion and the warp.
     private var cartridgeBass = Biquad(), cartridgePresence = (Biquad(), Biquad()), cartridgeTop = (Biquad(), Biquad())
     private var sideHighPass = Biquad()
+    /// The cartridge, wear and 78 the tone filters are set for.
+    private var toneKey: (Cartridge, Float, Bool)?
+    // Fine crackle: tiny impulses through a band-pass, panned at random.
+    private var crackleBand = (Biquad(), Biquad())
+    // Mains hum.
+    private var humPhase = 0.0
+    // Print-through echo, one-pole low-passed.
+    private var printLow: (Float, Float) = (0, 0), printCoefficient: Float = 0
+    // Noise reduction "breathing": a follower of the music's level.
+    private var musicLevel: Float = 0, musicLevelCoefficient: Float = 0
     private var grooveDC: (Float, Float) = (0, 0)
     private var warpPhase = 0.0
     /// Pitch sway of a warped record: ±0.07 % once a turn, a little twice a turn.
@@ -532,6 +791,12 @@ final class AnalogDSP {
         hissTapeType = nil
         updateHissContour(parameters.tapeType)
         rumble = Biquad(.bandPass, frequency: 30, q: 0.9, sampleRate: sampleRate)
+        crackleBand = (Biquad(.bandPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate),
+                       Biquad(.bandPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate))
+        printCoefficient = Float(1 - exp(-2 * Double.pi * 4_000 / sampleRate))
+        musicLevelCoefficient = Float(1 - exp(-1 / (0.04 * sampleRate)))
+        toneKey = nil
+        updateTone(parameters)
         dragHighPass = (Biquad(.highPass, frequency: 350, q: 0.7, sampleRate: sampleRate),
                         Biquad(.highPass, frequency: 350, q: 0.7, sampleRate: sampleRate))
         dragLowPass = (Biquad(.lowPass, frequency: 5_000, q: 0.7, sampleRate: sampleRate),
@@ -546,6 +811,21 @@ final class AnalogDSP {
         hissPresence.0.a1 = peak.a1; hissPresence.0.a2 = peak.a2
         hissPresence.1.b0 = peak.b0; hissPresence.1.b1 = peak.b1; hissPresence.1.b2 = peak.b2
         hissPresence.1.a1 = peak.a1; hissPresence.1.a2 = peak.a2
+    }
+
+    /// Points the tape roll-off and the cartridge's filters at the settings, when they change.
+    private func updateTone(_ next: AnalogFXParameters) {
+        let key = (next.cartridge, next.trebleWear, next.shellac)
+        if let toneKey, toneKey.0 == key.0, toneKey.1 == key.1, toneKey.2 == key.2 { return }
+        toneKey = key
+        let c = next.cartridge
+        var top = c.topCutoff * (1 - 0.55 * Double(next.trebleWear))
+        if next.shellac { top = min(top, 6_000) }
+        cartridgeBass.set(.peaking(db: c.bassDB), frequency: 110, q: 0.7, sampleRate: sampleRate)
+        cartridgePresence.0.set(.peaking(db: c.presence.db), frequency: c.presence.frequency, q: c.presence.q, sampleRate: sampleRate)
+        cartridgePresence.1.set(.peaking(db: c.presence.db), frequency: c.presence.frequency, q: c.presence.q, sampleRate: sampleRate)
+        cartridgeTop.0.set(.lowPass, frequency: top, q: 0.7, sampleRate: sampleRate)
+        cartridgeTop.1.set(.lowPass, frequency: top, q: 0.7, sampleRate: sampleRate)
     }
 
     /// Takes new settings. Real-time safe (no allocation).
@@ -569,13 +849,16 @@ final class AnalogDSP {
             trigger(amplitude: 0.12, decayMs: 4, pan: -0.2)
         }
         updateHissContour(next.tapeType)
-        if rollOffType != next.tapeType {
-            rollOffType = next.tapeType
-            tapeLowPass.0.set(.lowPass, frequency: next.tapeType.rollOff, q: 0.6, sampleRate: sampleRate)
-            tapeLowPass.1.set(.lowPass, frequency: next.tapeType.rollOff, q: 0.6, sampleRate: sampleRate)
+        if rollOffType != next.tapeType || rollOffAge != next.tapeAge {
+            rollOffType = next.tapeType; rollOffAge = next.tapeAge
+            // An old tape loses up to half its top end.
+            let rollOff = next.tapeType.rollOff * (1 - 0.5 * Double(next.tapeAge))
+            tapeLowPass.0.set(.lowPass, frequency: rollOff, q: 0.6, sampleRate: sampleRate)
+            tapeLowPass.1.set(.lowPass, frequency: rollOff, q: 0.6, sampleRate: sampleRate)
         }
+        updateTone(next)
         // Needle drop when a record starts playing.
-        if next.noiseOn && !wasOn && (next.surfaceNoise > 0 || next.dust > 0) {
+        if next.needleDrop && next.noiseOn && !wasOn && (next.surfaceNoise > 0 || next.dust > 0) {
             thumpAmplitude = 0.04 + 0.08 * max(next.surfaceNoise, next.dust)
             thumpDecay = Float(exp(-1 / (0.03 * sampleRate)))
             thumpPhase = 0
@@ -656,7 +939,13 @@ final class AnalogDSP {
         let rotationStep = 1 / (p.rotationSeconds * sampleRate)
         let mask = Self.delayLength - 1
         let delayL = delay, delayR = delay + Self.delayLength
-        let saturation = p.tapeType.saturation
+        let saturation = max(0.05, p.tapeType.saturation * p.saturationScale)
+        let crackleChance = (60 + 900 * p.crackle) / Float(sampleRate)
+        let humStep = 2 * Double.pi * p.humFrequency / sampleRate
+        let printDelay = Int(1.2 * sampleRate)
+        let surfaceBoost: Float = p.shellac ? 1.7 : 1
+        let width = p.shellac ? 0 : p.stereoWidth
+        let grooveDistortion = 0.035 * p.grooveWear * p.cartridge.distortion * (p.shellac ? 1.5 : 1)
         let fs = sampleRate
 
         for i in 0..<frames {
@@ -675,7 +964,7 @@ final class AnalogDSP {
             delayR[writeIndex] = right[i]
             var offset = Double(baseDelay)
             if wow > 0.0001 {
-                let wowDepth = Self.wowDepth(wow), flutterDepth = Self.flutterDepth(wow)
+                let wowDepth = Self.wowDepth(wow), flutterDepth = Self.flutterDepth(wow) * Double(p.flutterScale)
                 let w = 2 * Double.pi
                 offset += fs * wowDepth / (w * wowRate) * cos(wowPhase)
                 offset += fs * flutterDepth * (0.5 / (w * flutterRates.0) * cos(flutterPhases.0)
@@ -685,7 +974,7 @@ final class AnalogDSP {
             if vinyl > 0.0001 {
                 // The warp: a slow sway once a turn (and a little twice a turn).
                 let w = 2 * Double.pi / p.rotationSeconds
-                offset += fs * Self.warpDepth * Double(vinyl) / w * (cos(warpPhase) + 0.25 * cos(2 * warpPhase))
+                offset += fs * Self.warpDepth * Double(vinyl * p.warpScale) / w * (cos(warpPhase) + 0.25 * cos(2 * warpPhase))
             }
             warpPhase += 2 * Double.pi / (p.rotationSeconds * fs)
             if warpPhase > 2 * Double.pi { warpPhase -= 2 * Double.pi }
@@ -708,7 +997,7 @@ final class AnalogDSP {
             }
             var l = Self.hermite(delayL, writeIndex, offset, mask)
             // A tape head a hair off azimuth: the right track lags a few hundredths of a ms.
-            var r = Self.hermite(delayR, writeIndex, offset + azimuth * Double(color), mask)
+            var r = Self.hermite(delayR, writeIndex, offset + azimuth * Double(color * p.azimuthScale), mask)
             writeIndex = (writeIndex + 1) & mask
 
             // Tape: the head bump, treble emphasised into saturation and back out (so loud
@@ -720,7 +1009,7 @@ final class AnalogDSP {
                 tl = deEmphasis.0.process(tl); tr = deEmphasis.1.process(tr)
                 l += (tl - l) * color; r += (tr - r) * color
                 // Dropouts: worn oxide briefly loses the treble (and a little level).
-                if dropoutStep == 0, wow > 0.0001, noise.unit() < 0.15 * wow / Float(fs) {
+                if dropoutStep == 0, p.dropouts > 0, noise.unit() < 0.15 * p.dropouts / Float(fs) {
                     dropoutPhase = 0
                     dropoutStep = 1 / ((0.03 + 0.09 * Double(noise.unit())) * fs)
                     let depth = 0.35 + 0.5 * noise.unit()
@@ -743,8 +1032,8 @@ final class AnalogDSP {
             // second-harmonic groove distortion, and a moving-magnet cartridge's tone.
             if vinyl > 0.0001 {
                 let mid = (l + r) * 0.5, side = (l - r) * 0.5
-                let narrowed = sideHighPass.process(side) * 0.94
-                var m = mid + 0.035 * mid * mid
+                let narrowed = sideHighPass.process(side) * width
+                var m = mid + grooveDistortion * mid * mid
                 // Block the distortion's DC.
                 let blocked = m - grooveDC.0 + 0.9987 * grooveDC.1
                 grooveDC = (m, blocked); m = cartridgeBass.process(blocked)
@@ -759,6 +1048,18 @@ final class AnalogDSP {
                 historyL[historyWrite] = l; historyR[historyWrite] = r
                 historyWrite = (historyWrite + 1) & historyMask
                 if historyCount < Self.historyLength { historyCount += 1 }
+            }
+            // Print-through: the layer of tape wound against this one magnetised it a
+            // little, so what played a second ago sounds again, faint and dull.
+            if p.printThrough > 0, color > 0.0001, historyCount > printDelay {
+                let index = (historyWrite - 1 - printDelay) & historyMask
+                printLow.0 += (historyL[index] - printLow.0) * printCoefficient
+                printLow.1 += (historyR[index] - printLow.1) * printCoefficient
+                let level = 0.04 * p.printThrough * color
+                l += printLow.0 * level; r += printLow.1 * level
+            }
+            if p.noiseReduction != .off {
+                musicLevel += (min(1, abs(l) + abs(r)) - musicLevel) * musicLevelCoefficient
             }
             if scratchActive || scratchGain > 0 {
                 scratchGain = scratchActive ? min(1, scratchGain + scratchFadeStep) : max(0, scratchGain - scratchFadeStep)
@@ -849,12 +1150,32 @@ final class AnalogDSP {
                 if surface > 0.0001 {
                     let a = surface * surface.squareRoot()
                     // Rumble is mostly mono; drag swells a little with the record's eccentricity.
-                    let rum = rumble.process(noise.gaussian()) * Self.rumbleGain * a
+                    let rum = rumble.process(noise.gaussian()) * Self.rumbleGain * a * p.rumbleScale
                     let swell = 1 + 0.25 * Float(sin(2 * Double.pi * rotationPhase))
                     let dl = dragLowPass.0.process(dragHighPass.0.process(noise.gaussian()))
                     let dr = dragLowPass.1.process(dragHighPass.1.process(noise.gaussian()))
-                    nl += rum + dl * Self.dragGain * a * swell
-                    nr += rum + dr * Self.dragGain * a * swell
+                    nl += rum + dl * Self.dragGain * a * swell * surfaceBoost
+                    nr += rum + dr * Self.dragGain * a * swell * surfaceBoost
+                }
+                if p.crackle > 0, vinyl > 0.0001 {
+                    // Fine crackle: a constant fizz of tiny ticks, denser as it rises.
+                    var cl: Float = 0, cr: Float = 0
+                    if noise.unit() < crackleChance {
+                        let u = noise.unit()
+                        let tick = (0.002 + 0.012 * u * u) * noise.bipolar()
+                        let pan = noise.unit()
+                        cl = tick * (1 - 0.6 * pan); cr = tick * (0.4 + 0.6 * pan)
+                    }
+                    let amount = p.crackle.squareRoot() * vinyl * surfaceBoost
+                    nl += crackleBand.0.process(cl) * 4 * amount
+                    nr += crackleBand.1.process(cr) * 4 * amount
+                }
+                if p.hum > 0 {
+                    // A ground loop: the mains note and its first harmonics, quietly.
+                    humPhase += humStep
+                    if humPhase > 2 * Double.pi { humPhase -= 2 * Double.pi }
+                    let h = Float(sin(humPhase) + 0.5 * sin(2 * humPhase) + 0.25 * sin(3 * humPhase)) * 0.006 * p.hum * p.hum
+                    nl += h; nr += h
                 }
                 if dust > 0.0001, noise.unit() < clickChance {
                     // Mostly faint ticks, occasionally a loud pop.
@@ -863,7 +1184,13 @@ final class AnalogDSP {
                     trigger(amplitude: amplitude, decayMs: 0.5 + 2.5 * noise.unit(), pan: noise.bipolar())
                 }
                 if hiss > 0.0001 {
-                    let a = hiss * hiss.squareRoot() * Self.hissGain * p.tapeType.hissLevel
+                    var a = hiss * hiss.squareRoot() * Self.hissGain * p.tapeType.hissLevel
+                    if p.noiseReduction != .off {
+                        // Quiet passages get the full reduction; loud ones let hiss back
+                        // through under the music, so it breathes.
+                        let floor = p.noiseReduction.hissFloor
+                        a *= floor + (1 - floor) * min(1, musicLevel * 2.5) * 0.7
+                    }
                     nl += hissPresence.0.process(hissHighPass.0.process(noise.gaussian())) * a
                     nr += hissPresence.1.process(hissHighPass.1.process(noise.gaussian())) * a
                 }

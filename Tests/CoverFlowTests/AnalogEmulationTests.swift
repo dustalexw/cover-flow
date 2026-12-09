@@ -525,4 +525,97 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertEqual(status(.cassette, off), AnalogFXStatus(media: .cassette, enabled: false, sounding: false),
                        "still shown, so the effects can be turned back on")
     }
+
+    // MARK: Finer control
+
+    func testDefaultSettingsKeepTheStandardSound() {
+        let vinyl = AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: true)
+        XCTAssertEqual(vinyl.rumbleScale, 1, accuracy: 1e-6)
+        XCTAssertEqual(vinyl.warpScale, 1, accuracy: 1e-6)
+        XCTAssertEqual(vinyl.grooveWear, 1, accuracy: 1e-6)
+        XCTAssertEqual(vinyl.trebleWear, 0)
+        XCTAssertEqual(vinyl.stereoWidth, 0.94, accuracy: 1e-6)
+        XCTAssertEqual(vinyl.crackle, 0)
+        XCTAssertFalse(vinyl.shellac)
+        let tape = AnalogFXParameters.make(settings: AnalogSettings(), media: .cassette, playing: true)
+        XCTAssertEqual(tape.flutterScale, 1, accuracy: 1e-6)
+        XCTAssertEqual(tape.saturationScale, 1, accuracy: 1e-6)
+        XCTAssertEqual(tape.azimuthScale, 1, accuracy: 1e-6)
+        XCTAssertEqual(tape.dropouts, 0.1, accuracy: 1e-6)
+        XCTAssertEqual(tape.noiseReduction, .off)
+        XCTAssertEqual(tape.hum, 0)
+
+        var s = AnalogSettings()
+        s.speed = .rpm78
+        XCTAssertTrue(AnalogFXParameters.make(settings: s, media: .vinyl, playing: true).shellac)
+        XCTAssertFalse(AnalogFXParameters.make(settings: s, media: .cassette, playing: true).shellac)
+    }
+
+    func testNewSettingsLoadAndPresetsMatch() {
+        let d = defaults()
+        XCTAssertEqual(VinylCondition.matching(AnalogSettings.load(d)), .good)
+        XCTAssertEqual(CassetteCondition.matching(AnalogSettings.load(d)), .played)
+        VinylCondition.thrift.apply(to: d)
+        CassetteCondition.dashboard.apply(to: d)
+        d.set(NoiseReduction.dolbyC.rawValue, forKey: AnalogSettings.Key.noiseReduction)
+        d.set(Cartridge.ceramic.rawValue, forKey: AnalogSettings.Key.cartridge)
+        d.set(HumFrequency.hz50.rawValue, forKey: AnalogSettings.Key.humFrequency)
+        let loaded = AnalogSettings.load(d)
+        XCTAssertEqual(VinylCondition.matching(loaded), .thrift)
+        XCTAssertEqual(CassetteCondition.matching(loaded), .dashboard)
+        XCTAssertEqual(loaded.noiseReduction, .dolbyC)
+        XCTAssertEqual(loaded.cartridge, .ceramic)
+        XCTAssertEqual(loaded.humFrequency, .hz50)
+        d.set(0.33, forKey: AnalogSettings.Key.warp)
+        XCTAssertNil(VinylCondition.matching(AnalogSettings.load(d)), "a slider moved: Custom")
+    }
+
+    func testNoiseReductionLowersHiss() {
+        func hiss(_ nr: NoiseReduction) -> Double {
+            let dsp = AnalogDSP()
+            dsp.apply(AnalogFXParameters(hiss: 1, tapeColor: 1, noiseOn: true, noiseReduction: nr))
+            return rmsDB(run(dsp, seconds: 2).left[24_000...])
+        }
+        let off = hiss(.off), b = hiss(.dolbyB), c = hiss(.dolbyC)
+        XCTAssertLessThan(b, off - 7)
+        XCTAssertLessThan(c, b - 7)
+    }
+
+    func testHumSitsOnTheMainsFrequency() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters(noiseOn: true, hum: 1, humFrequency: 50))
+        let out = Array(run(dsp, seconds: 2).left[48_000...])
+        XCTAssertGreaterThan(rmsDB(out[...]), -60)
+        // Correlate with 50 Hz and 60 Hz: the hum is at 50.
+        func energy(_ hz: Double) -> Double {
+            var re = 0.0, im = 0.0
+            for (i, x) in out.enumerated() {
+                let phase = 2 * Double.pi * hz * Double(i) / dsp.sampleRate
+                re += Double(x) * cos(phase); im += Double(x) * sin(phase)
+            }
+            return re * re + im * im
+        }
+        XCTAssertGreaterThan(energy(50), energy(60) * 100)
+    }
+
+    func testCrackleAddsAFineSteadyNoise() {
+        let quiet = AnalogDSP()
+        quiet.apply(AnalogFXParameters(vinylColor: 1, noiseOn: true))
+        let crackly = AnalogDSP()
+        crackly.apply(AnalogFXParameters(vinylColor: 1, noiseOn: true, crackle: 1))
+        XCTAssertGreaterThan(rmsDB(run(crackly, seconds: 2).left[24_000...]),
+                             rmsDB(run(quiet, seconds: 2).left[24_000...]) + 20)
+    }
+
+    func testPrintThroughEchoesASecondLater() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters(tapeColor: 1, noiseOn: false, printThrough: 1))
+        let fs = dsp.sampleRate
+        // A 0.2 s burst, then silence: its echo arrives about 1.2 s later.
+        let out = run(dsp, seconds: 2) { i in i < Int(0.2 * fs) ? Float(sin(2 * Double.pi * 300 * Double(i) / fs)) * 0.5 : 0 }.left
+        let echo = rmsDB(out[Int(1.25 * fs)..<Int(1.35 * fs)])
+        let gap = rmsDB(out[Int(0.6 * fs)..<Int(1.0 * fs)])
+        XCTAssertGreaterThan(echo, -50)
+        XCTAssertGreaterThan(echo, gap + 20)
+    }
 }
