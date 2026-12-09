@@ -129,6 +129,7 @@ struct RootView: View {
                              set: { state.appearanceAlbum = $0 })) { ref in
             AlbumAppearanceView(albumID: ref.id).environmentObject(library)
         }
+        .modifier(LogoPickerSheets(active: state.detailAlbum == nil))
         .modifier(RemoveAlbumConfirmation(active: state.detailAlbum == nil))
         .dropDestination(for: URL.self) { urls, _ in
             library.importURLs(urls)

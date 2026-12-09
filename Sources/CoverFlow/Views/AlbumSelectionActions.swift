@@ -15,6 +15,9 @@ struct AlbumSelectionBar: View {
             Button("Play Next") { player.playNext(tracks) }
             Button("Add to Queue") { player.addToQueue(tracks) }
             Spacer()
+            Button("Find Artwork…") { state.autoArtwork = AutoArtworkRequest(albumIDs: selected.filter { !$0.isDemo }.map(\.id)) }
+                .disabled(!selected.contains { !$0.isDemo })
+                .help("Find Artwork Automatically for the selected albums")
             Button("Remove…", role: .destructive) { state.selectedAlbumRemoval = selected.map(\.id) }
             Button("Clear Selection") { state.selection.clear() }
         }

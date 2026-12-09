@@ -114,7 +114,7 @@ enum ExtraArtworkReader {
                 let kind = match.kind
                 let disc: Int?
                 switch kind {
-                case .front: continue
+                case .front, .spine, .logo: continue
                 case .back: disc = nil
                 case .disc: disc = match.disc ?? trackDisc
                 case .booklet:

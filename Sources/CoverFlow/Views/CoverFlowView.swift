@@ -674,14 +674,8 @@ struct AlbumCaption: View {
                             }
                             .frame(height: 16)
                         }
-                        Text(album.title)
-                            .font(Typography.albumTitle(compact ? 24 : 26))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Text(album.artist)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        // Title and artist, in the cover's lettering or with the artist's logo when chosen.
+                        AlbumCaptionTitles(album: album, titleSize: compact ? 24 : 26, alignment: compact ? .leading : .center)
                         Text(meta(album))
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)

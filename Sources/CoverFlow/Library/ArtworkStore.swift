@@ -92,11 +92,12 @@ final class ArtworkStore: @unchecked Sendable {
         guard w > 0, h > 0 else { throw ArtworkError.notAnImage }
         let type = (CGImageSourceGetType(src) as String?).flatMap { UTType($0) }
         let ext = type?.preferredFilenameExtension ?? "img"
-        let label = kind == .back ? "back" : kind == .disc ? "disc\(disc ?? 1)" : kind == .front ? "front" : "booklet\(disc ?? 1)"
+        let label = kind == .back ? "back" : kind == .disc ? "disc\(disc ?? 1)" : kind == .front ? "front"
+            : kind == .spine ? "spine" : kind == .logo ? "logo" : "booklet\(disc ?? 1)"
         let prefix = format.map { "\($0.rawValue)-" } ?? ""
         let name = "\(albumID.uuidString)_\(prefix)\(label)-\(UUID().uuidString).\(ext)"
         try data.write(to: directory.appendingPathComponent(name), options: .atomic)
-        return AlbumImage(kind: kind, file: name, disc: kind == .back || kind == .front ? nil : (disc ?? 1),
+        return AlbumImage(kind: kind, file: name, disc: kind == .back || kind == .front || kind == .spine || kind == .logo ? nil : (disc ?? 1),
                           pixelWidth: w, pixelHeight: h, format: format)
     }
 

@@ -28,7 +28,7 @@ struct AlbumDetailView: View {
                 .frame(width: 420, height: 200)
             }
         }
-        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
+        .background(AlbumPanelEvents(enabled: state.editAlbum == nil && state.appearanceAlbum == nil && state.artistLogoAlbum == nil && state.albumLogoAlbum == nil && state.confirmRemoval == nil && !confirmingTrackRemoval && !downloadArtwork && trackToEdit == nil,
                                      onDismiss: { dismiss() }, onTogglePlayback: { player.togglePlayPause() }))
         .sheet(item: $state.editAlbum) { ref in
             AlbumEditView(albumID: ref.id).environmentObject(library)
@@ -39,6 +39,7 @@ struct AlbumDetailView: View {
         .sheet(item: $state.appearanceAlbum) { ref in
             AlbumAppearanceView(albumID: ref.id).environmentObject(library)
         }
+        .modifier(LogoPickerSheets(active: true))
         .sheet(isPresented: $downloadArtwork) {
             if let album = library.album(albumID) {
                 ArtworkDownloadView(album: album, saveDescription: "A new front cover is also embedded in supported audio files. Back covers and disc art are kept in the collection and shown when you flip the cover in Cover Flow.",
@@ -49,6 +50,7 @@ struct AlbumDetailView: View {
                                         switch kind {
                                         case .front: file = album.artworkFile
                                         case .back: file = album.backImage?.file
+                                        case .spine: file = album.spineImage(for: .cd)?.file
                                         case .disc: file = album.discImages.first { ($0.disc ?? 1) == (disc ?? 1) }?.file
                                         case .booklet: file = album.bookletPages.first { ($0.disc ?? 1) == (disc ?? 1) }?.file
                                         }
@@ -67,6 +69,10 @@ struct AlbumDetailView: View {
                     if !images.isEmpty { _ = await library.replaceFormatImages(albumID, format: format, with: images.map { ($0.kind, $0.data) }) }
                 }, currentEditionImage: { format, kind in
                     library.album(albumID)?.formatImage(format, kind).map { library.artwork.fileURL($0.file) }
+                }, onUseSpine: { format, data in
+                    try await library.replaceSpineImage(albumID, format: format, with: data)
+                }, currentSpineImage: { format in
+                    library.album(albumID)?.spineImage(for: format).map { library.artwork.fileURL($0.file) }
                 })
             }
         }
@@ -92,15 +98,32 @@ struct AlbumDetailView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(album.title)
-                        .font(.custom("Helvetica Neue", size: 28).weight(.bold))
-                        .foregroundStyle(colors.foreground.color)
-                        .lineLimit(2).textSelection(.enabled)
+                    // The album and artist logos stand in for the names, as under the carousel.
+                    Group {
+                        if let logo = album.shownAlbumLogo {
+                            ArtistLogoView(logo: logo, height: 44, alignment: .leading)
+                                .accessibilityLabel(album.title)
+                                .help("\(album.title) logo. Right-click to show the title instead.")
+                        } else {
+                            Text(album.title)
+                                .font(.custom("Helvetica Neue", size: 28).weight(.bold))
+                                .foregroundStyle(colors.foreground.color)
+                                .lineLimit(2).textSelection(.enabled)
+                        }
+                    }
+                    .contextMenu { ArtistLogoMenuItems(album: album) }
                     HStack(spacing: 8) {
-                        Text(album.artist).font(.custom("Helvetica Neue", size: 17))
+                        if let logo = album.shownArtistLogo {
+                            ArtistLogoView(logo: logo, height: 26, alignment: .leading)
+                                .accessibilityLabel(album.artist)
+                                .help("\(album.artist) logo. Right-click to show the name instead.")
+                        } else {
+                            Text(album.artist).font(.custom("Helvetica Neue", size: 17))
+                        }
                         if album.isDemo { DemoChip() }
                     }
                     .foregroundStyle(colors.accent.color)
+                    .contextMenu { ArtistLogoMenuItems(album: album) }
                     Text(metadataLine(album))
                         .font(.custom("Helvetica Neue", size: 12))
                         .foregroundStyle(colors.secondary.color)
@@ -520,6 +543,7 @@ private struct AlbumMoreMenu: View, Equatable {
             Divider()
             Button("Edit Album Info…") { state.editAlbum = IDRef(id: album.id) }
             Button("Colors & Scene…") { state.appearanceAlbum = IDRef(id: album.id) }
+            ArtistLogoMenuItems(album: album)
             Button("Find Artwork Online…") {
                 // Opens on the edition the album is shown as; CD, vinyl and cassette are tabs.
                 downloadFormat = AnalogSettings.load().media(for: album)
@@ -527,6 +551,8 @@ private struct AlbumMoreMenu: View, Equatable {
             }
             if !album.isDemo {
                 Button("Find Back Cover & Disc Art Online…") { downloadFormat = .cd; downloadKind = library.album(album.id)?.backImage == nil ? .back : .disc; downloadArtwork = true }
+                Button("Find Spine Online…") { downloadFormat = AnalogSettings.load().media(for: album); downloadKind = .spine; downloadArtwork = true }
+                Button("Find Artwork Automatically…") { state.autoArtwork = AutoArtworkRequest(albumIDs: [album.id]) }
                 Button("Fill In Missing Back & Disc Art Automatically") { library.findExtraArt([album.id]) }
                     .disabled(library.importProgress != nil)
             }

@@ -173,9 +173,10 @@ enum SpineMetrics {
         return CGSize(width: (base.width * s).rounded(), height: (height * s).rounded())
     }
 
-    /// Height over width of the album's scanned spine for this media, when it has one
-    /// (an image scanned lying down counts as standing up).
+    /// A per-spine height for scanned spines: none, so the shelf stays uniform.
     static func scanAspect(_ album: Album, _ media: PhysicalMedia) -> CGFloat? {
+        // Every spine of a media stands the same height; a scan is stretched to it
+        // (SpineScanView) rather than given its own.
         nil
     }
 
@@ -211,11 +212,21 @@ struct SpineView: View {
     let isBrowsed: Bool
     let onSelect: () -> Void
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var state: AppState
     @Environment(\.themeAccent) private var themeAccent
     @Environment(\.colorScheme) private var scheme
     @State private var hover = false
+    @AppStorage(CoverLetteringMatcher.defaultsKey) private var coverLettering = false
 
     private var size: CGSize { SpineMetrics.size(for: media, scale: scale, aspect: SpineMetrics.scanAspect(album, media)) }
+    /// A scanned spine from Find Artwork Online, for this media.
+    private var scan: AlbumImage? { album.spineImage(for: media) }
+    /// The cover's matched lettering, when Cover Lettering is on and it has been read.
+    private var letteringFont: Font? {
+        guard coverLettering, let lettering = album.lettering, lettering.artworkVersion == album.artworkVersion,
+              let font = lettering.title else { return nil }
+        return font.font(size: min(size.width * 0.52, 10.5 * max(1, scale)))
+    }
 
     var body: some View {
         let base = ThemeRGB(hex: album.tintHex) ?? AlbumDetailPalette.fallback(album).background
@@ -225,25 +236,30 @@ struct SpineView: View {
         Button(action: onSelect) {
             ZStack(alignment: .top) {
                 Rectangle().fill(color.color)
+                if let scan {
+                    SpineScanView(image: scan, size: size)
+                }
                 finish
-                VStack(spacing: 4) {
-                    if album.hasArtwork && media != .vinyl && size.width >= 10 {
-                        ArtworkView(album: album, pointSize: size.width, cornerRadius: 0)
-                            .frame(width: size.width - 4, height: size.width - 4)
-                            .padding(.top, 2)
+                if scan == nil {
+                    VStack(spacing: 4) {
+                        if album.hasArtwork && media != .vinyl && size.width >= 10 {
+                            ArtworkView(album: album, pointSize: size.width, cornerRadius: 0)
+                                .frame(width: size.width - 4, height: size.width - 4)
+                                .padding(.top, 2)
+                        }
+                        // Laid out along the spine's length, then turned to read top to bottom: long
+                        // names shrink to fit (and only then end in "…"), never run off the end.
+                        Text(spineText)
+                            .font(letteringFont ?? .system(size: min(size.width * 0.52, 10.5 * max(1, scale)), weight: .semibold,
+                                                           design: theme == .realistic ? .serif : .default))
+                            .foregroundStyle(ink.color.opacity(0.9))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.55)
+                            .truncationMode(.tail)
+                            .frame(width: textLength, height: size.width)
+                            .rotationEffect(.degrees(90))
+                            .frame(width: size.width, height: textLength)
                     }
-                    // Laid out along the spine's length, then turned to read top to bottom: long
-                    // names shrink to fit (and only then end in "…"), never run off the end.
-                    Text("\(album.artist)  \u{2014}  \(album.title)")
-                        .font(.system(size: min(size.width * 0.52, 10.5 * max(1, scale)), weight: .semibold,
-                                      design: theme == .realistic ? .serif : .default))
-                        .foregroundStyle(ink.color.opacity(0.9))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.55)
-                        .truncationMode(.tail)
-                        .frame(width: textLength, height: size.width)
-                        .rotationEffect(.degrees(90))
-                        .frame(width: size.width, height: textLength)
                 }
                 if isPlayingAlbum {
                     NowPlayingBars(playing: player.isPlaying, color: accent, height: 9)
@@ -265,12 +281,24 @@ struct SpineView: View {
         .buttonStyle(.plain)
         .focusEffectDisabled()
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
-        .contextMenu { AlbumContextMenu(album: album) }
+        .contextMenu {
+            AlbumContextMenu(album: album)
+            if scan != nil {
+                Divider()
+                Button("Crop Spine…") { state.spineCrop = SpineCropRequest(albumID: album.id, media: media) }
+            }
+        }
         .help("\(album.title) — \(album.artist)\(album.year.map { " (\($0))" } ?? "")")
         .accessibilityLabel("\(album.title) by \(album.artist)\(isPlayingAlbum ? ", now playing" : "")")
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
         .accessibilityHint("Click shows tracks. Shift-click selects a range.")
         .accessibilityAction(named: "Show Tracks") { onSelect() }
+    }
+
+    private var spineText: String {
+        let text = "\(album.artist)  \u{2014}  \(album.title)"
+        guard coverLettering, album.lettering?.artworkVersion == album.artworkVersion, album.lettering?.title?.uppercase == true else { return text }
+        return text.uppercased()
     }
 
     /// The run of the spine left for lettering, below the cover sliver and clear of both ends.
@@ -335,5 +363,128 @@ struct SpineSizeControl: View {
         .padding(.vertical, 4)
         .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(Palette.hairline(scheme)))
+    }
+}
+
+/// A scanned spine in its slot. Every spine stands the same height and the whole scan
+/// always shows. A scan close to the slot's proportions is stretched to fill it; one far
+/// off them (much wider, or much longer and thinner) is stretched only so far, about a
+/// third, and the rest of the slot is filled with the scan's own edge colour, so its
+/// lettering isn't squashed out of shape. Plain scanner margins are trimmed off first.
+struct SpineScanView: View {
+    let image: AlbumImage
+    let size: CGSize
+    @EnvironmentObject private var library: LibraryStore
+    @State private var loaded: (file: String, scan: TrimmedScan)?
+
+    /// How far a scan may be stretched out of proportion, either way.
+    static let maxDistortion: CGFloat = 1.35
+
+    var body: some View {
+        let shown = loaded?.file == image.file ? loaded?.scan : TrimmedLogoCache.shared.cachedScan(image.file)
+        ZStack {
+            if let shown, shown.image.size.width > 0, shown.image.size.height > 0 {
+                // Read upright: a scan lying on its side is turned.
+                let lying = shown.image.size.width > shown.image.size.height
+                let fit = Self.fit(upright: lying ? CGSize(width: shown.image.size.height, height: shown.image.size.width)
+                                                  : shown.image.size, in: size)
+                Color(nsColor: shown.edge)
+                Image(nsImage: shown.image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: lying ? fit.height : fit.width, height: lying ? fit.width : fit.height)
+                    .rotationEffect(.degrees(lying ? 90 : 0))
+                    .frame(width: fit.width, height: fit.height)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .accessibilityHidden(true)
+        .task(id: image.file) {
+            guard TrimmedLogoCache.shared.cachedScan(image.file) == nil else { return }
+            let url = library.artwork.fileURL(image.file), file = image.file
+            if let trimmed = await Task.detached(priority: .userInitiated, operation: { TrimmedLogoCache.trimmedScan(url) }).value {
+                TrimmedLogoCache.shared.store(trimmed, for: file)
+                loaded = (file, trimmed)
+            }
+        }
+    }
+
+    /// The size to draw an upright scan of `natural` proportions in `slot`: the slot
+    /// itself when that's within maxDistortion of the scan's shape, otherwise as close as
+    /// allowed, filling the slot's width (a scan that's too short) or height (too thin).
+    static func fit(upright natural: CGSize, in slot: CGSize) -> CGSize {
+        guard natural.width > 0, natural.height > 0, slot.width > 0, slot.height > 0 else { return slot }
+        let scan = natural.width / natural.height, target = slot.width / slot.height
+        let shown = min(max(target, scan / maxDistortion), scan * maxDistortion)
+        if shown < target { return CGSize(width: slot.height * shown, height: slot.height) }
+        if shown > target { return CGSize(width: slot.width, height: slot.width / shown) }
+        return slot
+    }
+}
+
+/// Picks the spine out of an album's saved spine image again, from its context menu in
+/// the Spines view: for scans that carry more than the spine.
+struct SpineCropRequest: Identifiable {
+    let id = UUID()
+    let albumID: UUID
+    let media: PhysicalMedia
+}
+
+struct SpineCropSheet: View {
+    let request: SpineCropRequest
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var data: Data?
+    @State private var crop: CGRect?
+    @State private var saving = false
+    @State private var message: String?
+
+    private var format: PhysicalMedia { request.media == .vinyl || request.media == .cassette ? request.media : .cd }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Crop Spine").font(Typography.albumTitle(22))
+            Text("Drag across the image to mark just the spine. What’s left out is cut off when you save.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let data {
+                SpineCropEditor(data: data, crop: $crop).frame(height: 380)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 380)
+            }
+            if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                if saving { ProgressView().controlSize(.small) }
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save Spine") { save() }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(saving || data == nil || crop == nil)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+        .task {
+            guard let file = library.album(request.albumID)?.spineImage(for: request.media)?.file else { dismiss(); return }
+            let url = library.artwork.fileURL(file)
+            data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+        }
+    }
+
+    private func save() {
+        guard let data, let crop, let strip = ArtCandidate.crop(data, to: crop) else {
+            message = "Couldn’t crop that image. Mark a larger area."
+            return
+        }
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await library.replaceSpineImage(request.albumID, format: format, with: strip)
+                dismiss()
+            } catch { message = error.localizedDescription }
+        }
     }
 }
