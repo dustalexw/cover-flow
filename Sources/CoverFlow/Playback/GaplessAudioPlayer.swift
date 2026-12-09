@@ -20,6 +20,9 @@ final class GaplessAudioPlayer {
     private let outputMixer = AVAudioMixerNode()
     /// Vinyl / cassette emulation between the player's mixer and the output.
     private let analogFX = AnalogFXAudioUnit.makeNode()
+    /// The turntable's speed: after the emulation, so a record played fast or braking
+    /// carries its surface noise and clicks with it, as a real one does.
+    private let varispeed = AVAudioUnitVarispeed()
     private var stemNodes: [AudioStem: AVAudioPlayerNode] = [:]
     private var pump: Task<Void, Never>?
     private var decodingCancellation: PlaybackCancellation?
@@ -67,13 +70,16 @@ final class GaplessAudioPlayer {
             stemNodes[stem] = stemNode; engine.attach(stemNode)
             engine.connect(stemNode, to: outputMixer, format: PCMDecoder.outputFormat)
         }
+        engine.attach(varispeed)
+        varispeed.bypass = true
         if let analogFX {
             engine.attach(analogFX.node)
             engine.connect(outputMixer, to: analogFX.node, format: PCMDecoder.outputFormat)
-            engine.connect(analogFX.node, to: engine.mainMixerNode, format: PCMDecoder.outputFormat)
+            engine.connect(analogFX.node, to: varispeed, format: PCMDecoder.outputFormat)
         } else {
-            engine.connect(outputMixer, to: engine.mainMixerNode, format: PCMDecoder.outputFormat)
+            engine.connect(outputMixer, to: varispeed, format: PCMDecoder.outputFormat)
         }
+        engine.connect(varispeed, to: engine.mainMixerNode, format: PCMDecoder.outputFormat)
         let audio = visualizerAudio
         outputMixer.installTap(onBus: 0, bufferSize: 512, format: PCMDecoder.outputFormat) { buffer, _ in
             guard let channels = buffer.floatChannelData, buffer.format.channelCount >= 2 else { return }
@@ -100,6 +106,15 @@ final class GaplessAudioPlayer {
     /// tape hiss rise and fall with the music, and the emulation always works on the
     /// music at full level (its saturation and groove distortion don't change with volume).
     private func updateVolume() { engine.mainMixerNode.outputVolume = isMuted ? 0 : volume }
+
+    /// The platter's (or capstan's) speed, 1 normal, and a level that fades the music in
+    /// and out as it spins up or brakes. Speed changes pitch and tempo together.
+    func setTransport(rate: Float, level: Float = 1) {
+        let r = max(0.25, min(4, rate.isFinite ? rate : 1))
+        varispeed.rate = r
+        varispeed.bypass = abs(r - 1) < 0.0001 && level >= 1
+        outputMixer.outputVolume = max(0, min(1, level))
+    }
 
     /// Vinyl surface noise, clicks and tape hiss, wow and flutter (see AnalogFX.swift).
     func setAnalogFX(_ parameters: AnalogFXParameters) {

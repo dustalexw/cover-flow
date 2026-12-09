@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Play / previous / next with optional shuffle and repeat. Shared by the main bar and Album View.
@@ -121,17 +122,21 @@ struct VolumeControl: View {
 
 /// Shows when the playing album is a vinyl record or a cassette and its sound effects
 /// (surface noise, clicks and scratching, or tape hiss and wow) are on. Lit while they're
-/// sounding, faded while paused or muted, struck through when switched off. Click to turn
-/// the effects off or on.
+/// sounding, faded while paused or muted, struck through when switched off. Click for the
+/// quick controls (on/off, intensity, turntable speed and pitch, condition); Option-click
+/// turns the effects off or on.
 struct AnalogFXIndicator: View {
     var size: CGFloat = 28
     @EnvironmentObject private var player: PlayerEngine
     @AppStorage(AnalogSettings.Key.enabled) private var enabled = true
+    @State private var showControls = false
 
     var body: some View {
         if let status = player.analogFXStatus {
             let name = status.media == .vinyl ? "Vinyl" : "Cassette"
-            Button { enabled.toggle() } label: {
+            Button {
+                if NSEvent.modifierFlags.contains(.option) { enabled.toggle() } else { showControls.toggle() }
+            } label: {
                 Image(systemName: status.media == .vinyl ? "record.circle" : "recordingtape")
                     .overlay {
                         if !status.enabled {
@@ -142,12 +147,13 @@ struct AnalogFXIndicator: View {
                     .animation(.easeInOut(duration: 0.25), value: status)
             }
             .buttonStyle(IconButtonStyle(size: size, active: status.sounding))
+            .popover(isPresented: $showControls, arrowEdge: .top) { AnalogQuickControls(media: status.media) }
             .help(status.enabled
-                  ? "\(name) sound effects are on\(status.sounding ? "" : " (quiet while paused or muted)") — click to turn them off"
-                  : "\(name) sound effects are off — click to turn them on")
+                  ? "\(name) sound effects are on\(status.sounding ? "" : " (quiet while paused or muted)") — click for speed, pitch and intensity; Option-click to turn them off"
+                  : "\(name) sound effects are off — click for controls; Option-click to turn them on")
             .accessibilityLabel("\(name) sound effects")
             .accessibilityValue(status.enabled ? (status.sounding ? "On, playing" : "On, quiet") : "Off")
-            .accessibilityHint(status.enabled ? "Turns them off" : "Turns them on")
+            .accessibilityHint("Shows the turntable and effect controls")
         }
     }
 }

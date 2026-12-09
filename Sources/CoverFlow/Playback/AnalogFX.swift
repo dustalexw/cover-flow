@@ -66,6 +66,27 @@ enum VinylSpeed: String, CaseIterable, Identifiable, Sendable {
     }
     /// Seconds per turn: 1.8 s at 33⅓, 1.33 s at 45, 0.77 s at 78.
     var rotationSeconds: Double { 60 / rpm }
+    var shortLabel: String { self == .rpm33 ? "33⅓" : rawValue }
+
+    /// The speed a record was cut at: a genre tag naming 78s or shellac, otherwise a
+    /// single or EP (four tracks or fewer) at 45, and an LP at 33⅓.
+    static func record(for album: Album?) -> VinylSpeed {
+        guard let album else { return .rpm33 }
+        if let genre = album.genre {
+            let words = Set(genre.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+            if !words.isDisjoint(with: ["78", "78rpm", "shellac"]) { return .rpm78 }
+            if !words.isDisjoint(with: ["45", "45rpm", "single", "7inch"]) { return .rpm45 }
+        }
+        return album.trackIDs.count <= 4 && !album.trackIDs.isEmpty ? .rpm45 : .rpm33
+    }
+}
+
+/// How far the pitch fader goes either way.
+enum PitchRange: String, CaseIterable, Identifiable, Sendable {
+    case narrow = "8", wide = "16", extreme = "50"
+    var id: String { rawValue }
+    var label: String { "±\(rawValue) %" }
+    var fraction: Double { (Double(rawValue) ?? 8) / 100 }
 }
 
 /// The pickup on the tone arm, which sets the record's tone.
@@ -187,6 +208,17 @@ struct AnalogSettings: Equatable {
         // Both
         static let hum = "analog.hum"
         static let humFrequency = "analog.humFrequency"
+        // Transport
+        static let intensity = "analog.intensity"
+        static let autoSpeed = "analog.vinyl.autoSpeed"
+        static let pitch = "analog.pitch"
+        static let pitchRange = "analog.pitchRange"
+        static let motor = "analog.motor"
+        static let motorSeconds = "analog.motorSeconds"
+        static let innerGroove = "analog.vinyl.innerGroove"
+        static let runout = "analog.vinyl.runout"
+        static let transportNoise = "analog.cassette.transportNoise"
+        static let autoReverse = "analog.cassette.autoReverse"
     }
 
     enum Default {
@@ -207,6 +239,13 @@ struct AnalogSettings: Equatable {
         static let tapeAge = 0.0
         static let printThrough = 0.0
         static let hum = 0.0
+        /// Every noise, click and wobble is scaled by this (0…3).
+        static let intensity = 1.5
+        static let motorSeconds = 0.8
+        static let innerGroove = 0.3
+        static let transportNoise = 0.2
+        /// The most a sound slider goes to (200 %).
+        static let sliderMax = 2.0
     }
 
     var media: PhysicalMedia = .cd
@@ -236,6 +275,33 @@ struct AnalogSettings: Equatable {
     var noiseReduction: NoiseReduction = .off
     var hum = Default.hum
     var humFrequency: HumFrequency = .hz60
+    var intensity = Default.intensity
+    /// The turntable switches to each record's own speed, as an automatic one does.
+    var autoSpeed = true
+    /// The pitch fader, −0.5…+0.5 (a fraction of speed).
+    var pitch = 0.0
+    var pitchRange: PitchRange = .narrow
+    /// Records spin up when played and brake when paused; tapes settle in and out.
+    var motor = true
+    var motorSeconds = Default.motorSeconds
+    var innerGroove = Default.innerGroove
+    /// A record left playing at the end lands in the locked run-out groove for a few turns.
+    var runout = true
+    var transportNoise = Default.transportNoise
+    /// A cassette flips to side B halfway through the album with a clunk.
+    var autoReverse = true
+
+    /// The speed playback runs at (1 is normal) for this media and record: the deck's
+    /// speed against the record's, and the pitch fader.
+    func transportRate(media: PhysicalMedia, recordSpeed: VinylSpeed) -> Double {
+        guard enabled else { return 1 }
+        let fader = 1 + max(-pitchRange.fraction, min(pitchRange.fraction, pitch))
+        switch media {
+        case .vinyl: return speed.rpm / recordSpeed.rpm * fader
+        case .cassette: return fader
+        case .cd, .auto: return 1
+        }
+    }
 
     static func load(_ defaults: UserDefaults = .standard) -> AnalogSettings {
         func number(_ key: String, _ fallback: Double) -> Double {
@@ -270,6 +336,16 @@ struct AnalogSettings: Equatable {
         s.noiseReduction = defaults.string(forKey: Key.noiseReduction).flatMap(NoiseReduction.init) ?? .off
         s.hum = number(Key.hum, Default.hum)
         s.humFrequency = defaults.string(forKey: Key.humFrequency).flatMap(HumFrequency.init) ?? .hz60
+        s.intensity = number(Key.intensity, Default.intensity)
+        s.autoSpeed = defaults.object(forKey: Key.autoSpeed) as? Bool ?? true
+        s.pitch = number(Key.pitch, 0)
+        s.pitchRange = defaults.string(forKey: Key.pitchRange).flatMap(PitchRange.init) ?? .narrow
+        s.motor = defaults.object(forKey: Key.motor) as? Bool ?? true
+        s.motorSeconds = number(Key.motorSeconds, Default.motorSeconds)
+        s.innerGroove = number(Key.innerGroove, Default.innerGroove)
+        s.runout = defaults.object(forKey: Key.runout) as? Bool ?? true
+        s.transportNoise = number(Key.transportNoise, Default.transportNoise)
+        s.autoReverse = defaults.object(forKey: Key.autoReverse) as? Bool ?? true
         return s
     }
 
@@ -441,50 +517,79 @@ struct AnalogFXParameters: Equatable, Sendable {
     var hum: Float = 0
     var humFrequency: Double = 60
 
+    // Immersion.
+    /// Playback runs this much faster than normal after this unit (the turntable's speed
+    /// and pitch), so electrical hum is lowered to stay on the mains note.
+    var transportRate: Double = 1
+    /// Distortion added toward the end of a record side, 0…1 (already scaled by how far in).
+    var innerGroove: Float = 0
+    /// The stylus is in the locked run-out groove: a thump every turn.
+    var runout = false
+    /// Cassette capstan motor and mechanism, 0…1.
+    var transportNoise: Float = 0
+    /// Bumped each time the cassette turns to its other side (auto-reverse clunk).
+    var sideFlips = 0
+
     /// How much faster than playing the tape winds.
     static let windSpeed = 16.0
 
     /// The player's volume isn't part of this: it is applied after the emulation (see
     /// GaplessAudioPlayer.updateVolume), so every sound here follows it like the music does.
+    /// `recordSpeed` is the speed the record was cut at (the turntable's own speed when
+    /// not given); `sidePosition` is how far through the record side playback is (0…1);
+    /// `runningOut` is the stylus sitting in the run-out groove after the last track.
     static func make(settings: AnalogSettings, media: PhysicalMedia, playing: Bool,
-                     windSpeed: Double = 0, scratching: Bool = false) -> AnalogFXParameters {
+                     windSpeed: Double = 0, scratching: Bool = false, recordSpeed: VinylSpeed? = nil,
+                     sidePosition: Double = 0, runningOut: Bool = false, sideFlips: Int = 0) -> AnalogFXParameters {
         var p = AnalogFXParameters()
+        let record = recordSpeed ?? settings.speed
         p.scratching = scratching
         p.windSpeed = settings.enabled ? windSpeed : 0
-        p.rotationSeconds = settings.speed.rotationSeconds
+        p.rotationSeconds = record.rotationSeconds
         p.tapeType = settings.tapeType
         p.fadeSeconds = max(0.02, min(3, settings.fadeSeconds))
-        p.noiseOn = playing || scratching || !settings.autoMute
+        let runout = runningOut && settings.runout && media == .vinyl
+        p.noiseOn = playing || scratching || runout || !settings.autoMute
         guard settings.enabled else { return p }
         func unit(_ v: Double) -> Float { Float(max(0, min(1, v))) }
-        func scale(_ v: Double, standard: Double) -> Float { Float(max(0, min(1, v)) / standard) }
+        /// A sound slider (up to 200 %), times the overall intensity.
+        let intensity = max(0, min(3, settings.intensity.isFinite ? settings.intensity : 1))
+        func amount(_ v: Double) -> Float { Float(max(0, min(AnalogSettings.Default.sliderMax, v)) * intensity) }
+        func scale(_ v: Double, standard: Double) -> Float { Float(max(0, min(AnalogSettings.Default.sliderMax, v)) / standard) }
+        p.transportRate = settings.transportRate(media: media, recordSpeed: record)
         switch media {
         case .vinyl:
-            p.surfaceNoise = unit(settings.surfaceNoise)
-            p.dust = unit(settings.dust)
+            p.surfaceNoise = amount(settings.surfaceNoise)
+            p.dust = amount(settings.dust)
             p.vinylColor = 1
             p.rumbleScale = scale(settings.rumble, standard: AnalogSettings.Default.rumble)
-            p.crackle = unit(settings.crackle)
-            p.warpScale = scale(settings.warp, standard: AnalogSettings.Default.warp)
+            p.crackle = amount(settings.crackle)
+            p.warpScale = scale(settings.warp, standard: AnalogSettings.Default.warp) * Float(intensity)
             p.grooveWear = scale(settings.grooveWear, standard: AnalogSettings.Default.grooveWear)
             p.trebleWear = unit((settings.grooveWear - AnalogSettings.Default.grooveWear) / (1 - AnalogSettings.Default.grooveWear))
             p.stereoWidth = unit(settings.stereoWidth)
             p.cartridge = settings.cartridge
-            p.shellac = settings.speed == .rpm78
+            p.shellac = record == .rpm78
             p.needleDrop = settings.needleDrop
-            p.hum = unit(settings.hum)
+            p.hum = amount(settings.hum)
+            // Inner-groove distortion grows over the last part of a side.
+            let late = max(0, min(1, (sidePosition - 0.5) / 0.5))
+            p.innerGroove = Float(late * late) * amount(settings.innerGroove)
+            p.runout = runout
         case .cassette:
-            p.hiss = unit(settings.hiss)
-            p.wowFlutter = unit(settings.wowFlutter)
+            p.hiss = amount(settings.hiss)
+            p.wowFlutter = amount(settings.wowFlutter)
             p.tapeColor = 1
             p.flutterScale = scale(settings.flutter, standard: AnalogSettings.Default.flutter)
             p.saturationScale = scale(settings.saturation, standard: AnalogSettings.Default.saturation)
-            p.dropouts = unit(settings.dropouts)
+            p.dropouts = amount(settings.dropouts)
             p.azimuthScale = scale(settings.azimuth, standard: AnalogSettings.Default.azimuth)
             p.tapeAge = unit(settings.tapeAge)
-            p.printThrough = unit(settings.printThrough)
+            p.printThrough = amount(settings.printThrough)
             p.noiseReduction = settings.noiseReduction
-            p.hum = unit(settings.hum)
+            p.hum = amount(settings.hum)
+            p.transportNoise = amount(settings.transportNoise)
+            p.sideFlips = settings.autoReverse ? sideFlips : 0
         case .cd, .auto:
             break
         }
@@ -504,14 +609,19 @@ struct AnalogFXStatus: Equatable, Sendable {
     /// Its sound is in the output right now: noise playing (or scratching, or winding)
     /// and the player not muted or at zero volume.
     var sounding: Bool
+    /// Vinyl: the speed the record was cut at, so the turntable's selector can show a mismatch.
+    var recordSpeed: VinylSpeed? = nil
+    /// The speed playback runs at (1 normal), from the selector and pitch fader.
+    var rate: Double = 1
 
     /// nil when there's nothing to show: no track, or a CD.
     static func make(media: PhysicalMedia, settings: AnalogSettings, parameters: AnalogFXParameters,
-                     hasTrack: Bool, audible: Bool) -> AnalogFXStatus? {
+                     hasTrack: Bool, audible: Bool, recordSpeed: VinylSpeed? = nil, rate: Double = 1) -> AnalogFXStatus? {
         guard hasTrack, media == .vinyl || media == .cassette else { return nil }
         let on = settings.enabled && parameters.isActive
         let making = parameters.noiseOn || parameters.windSpeed != 0 || parameters.scratching
-        return AnalogFXStatus(media: media, enabled: settings.enabled, sounding: on && making && audible)
+        return AnalogFXStatus(media: media, enabled: settings.enabled, sounding: on && making && audible,
+                              recordSpeed: media == .vinyl ? recordSpeed : nil, rate: rate)
     }
 }
 
@@ -627,6 +737,11 @@ final class AnalogDSP {
     private var crackleBand = (Biquad(), Biquad())
     // Mains hum.
     private var humPhase = 0.0
+    // Cassette mechanism: capstan motor whine and the transport's rumble.
+    private var motorPhase = 0.0, motorWobble = 0.0
+    private var mechanismBand = (Biquad(), Biquad())
+    // Auto-reverse: the music drops out while the head turns over.
+    private var flipRemaining = 0, flipLength = 1
     // Print-through echo, one-pole low-passed.
     private var printLow: (Float, Float) = (0, 0), printCoefficient: Float = 0
     // Noise reduction "breathing": a follower of the music's level.
@@ -794,6 +909,8 @@ final class AnalogDSP {
         crackleBand = (Biquad(.bandPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate),
                        Biquad(.bandPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate))
         printCoefficient = Float(1 - exp(-2 * Double.pi * 4_000 / sampleRate))
+        mechanismBand = (Biquad(.bandPass, frequency: 260, q: 1.2, sampleRate: sampleRate),
+                         Biquad(.bandPass, frequency: 310, q: 1.2, sampleRate: sampleRate))
         musicLevelCoefficient = Float(1 - exp(-1 / (0.04 * sampleRate)))
         toneKey = nil
         updateTone(parameters)
@@ -832,6 +949,7 @@ final class AnalogDSP {
     func apply(_ next: AnalogFXParameters) {
         let wasOn = parameters.noiseOn
         let wasWinding = parameters.windSpeed
+        let wasFlips = parameters.sideFlips
         parameters = next
         windTarget = Float(min(1, abs(next.windSpeed) / AnalogFXParameters.windSpeed))
         // The transport's buttons latch and release with a clunk.
@@ -857,6 +975,19 @@ final class AnalogDSP {
             tapeLowPass.1.set(.lowPass, frequency: rollOff, q: 0.6, sampleRate: sampleRate)
         }
         updateTone(next)
+        // The cassette turns over to side B: a clunk, and the music drops out a moment.
+        if next.sideFlips != wasFlips && next.sideFlips != 0 && next.tapeColor > 0 {
+            thumpAmplitude = 0.09
+            thumpDecay = Float(exp(-1 / (0.025 * sampleRate)))
+            thumpPhase = 0
+            trigger(amplitude: 0.14, decayMs: 5, pan: 0.15)
+            trigger(amplitude: 0.06, decayMs: 2, pan: -0.3)
+            flipLength = Int(0.45 * sampleRate); flipRemaining = flipLength
+        }
+        // The arm lifting when a record stops.
+        if next.needleDrop && wasOn && !next.noiseOn && next.vinylColor > 0 {
+            trigger(amplitude: 0.025 + 0.04 * min(1, next.dust), decayMs: 1.5, pan: 0)
+        }
         // Needle drop when a record starts playing.
         if next.needleDrop && next.noiseOn && !wasOn && (next.surfaceNoise > 0 || next.dust > 0) {
             thumpAmplitude = 0.04 + 0.08 * max(next.surfaceNoise, next.dust)
@@ -941,11 +1072,13 @@ final class AnalogDSP {
         let delayL = delay, delayR = delay + Self.delayLength
         let saturation = max(0.05, p.tapeType.saturation * p.saturationScale)
         let crackleChance = (60 + 900 * p.crackle) / Float(sampleRate)
-        let humStep = 2 * Double.pi * p.humFrequency / sampleRate
+        // Hum is electrical, so it stays on the mains note whatever speed the platter runs at.
+        let humStep = 2 * Double.pi * p.humFrequency / max(0.25, p.transportRate) / sampleRate
+        let motorStep = 2 * Double.pi * 175 / sampleRate
         let printDelay = Int(1.2 * sampleRate)
         let surfaceBoost: Float = p.shellac ? 1.7 : 1
         let width = p.shellac ? 0 : p.stereoWidth
-        let grooveDistortion = 0.035 * p.grooveWear * p.cartridge.distortion * (p.shellac ? 1.5 : 1)
+        let grooveDistortion = 0.035 * (p.grooveWear + 6 * p.innerGroove) * p.cartridge.distortion * (p.shellac ? 1.5 : 1)
         let fs = sampleRate
 
         for i in 0..<frames {
@@ -1133,10 +1266,17 @@ final class AnalogDSP {
             var nl: Float = 0, nr: Float = 0
             var ml: Float = 0, mr: Float = 0
             if envelope > 0 {
-                if surface > 0.0001 || dust > 0.0001 {
+                if surface > 0.0001 || dust > 0.0001 || p.runout {
                     rotationPhase += rotationStep
                     if rotationPhase >= 1 {
                         rotationPhase -= 1
+                        // Locked in the run-out groove: the stylus jumps back with a thump each turn.
+                        if p.runout {
+                            thumpAmplitude = 0.05
+                            thumpDecay = Float(exp(-1 / (0.035 * fs)))
+                            thumpPhase = 0
+                            trigger(amplitude: 0.05, decayMs: 3, pan: 0)
+                        }
                         // The same scratch, once every turn.
                         if dust > 0.0001 {
                             scratch = Click()
@@ -1169,6 +1309,16 @@ final class AnalogDSP {
                     let amount = p.crackle.squareRoot() * vinyl * surfaceBoost
                     nl += crackleBand.0.process(cl) * 4 * amount
                     nr += crackleBand.1.process(cr) * 4 * amount
+                }
+                if p.transportNoise > 0, color > 0.0001 {
+                    // The capstan motor's whine, wavering a little, and the mechanism's rumble.
+                    motorWobble = min(0.02, max(-0.02, motorWobble * 0.9995 + Double(noise.bipolar()) * 0.0002))
+                    motorPhase += motorStep * (1 + motorWobble)
+                    if motorPhase > 2 * Double.pi { motorPhase -= 2 * Double.pi }
+                    let whine = Float(sin(motorPhase) + 0.4 * sin(2 * motorPhase)) * 0.0012
+                    let amount = p.transportNoise * color
+                    nl += (whine + mechanismBand.0.process(noise.gaussian()) * 0.004) * amount
+                    nr += (whine * 0.8 + mechanismBand.1.process(noise.gaussian()) * 0.004) * amount
                 }
                 if p.hum > 0 {
                     // A ground loop: the mains note and its first harmonics, quietly.
@@ -1263,6 +1413,15 @@ final class AnalogDSP {
                 }
                 ml += motor + rush * 0.85 + air + squeal
                 mr += motor + rush + air * 0.9 + squeal * 0.8
+            }
+            if flipRemaining > 0 {
+                // Out over 20 ms, back in over the last 60 ms.
+                let done = flipLength - flipRemaining
+                let fadeIn = Int(0.06 * fs)
+                let g: Float = done < Int(0.02 * fs) ? 1 - Float(done) / Float(0.02 * fs)
+                    : flipRemaining < fadeIn ? 1 - Float(flipRemaining) / Float(fadeIn) : 0
+                l *= g; r *= g
+                flipRemaining -= 1
             }
             left[i] = l + nl * envelope + ml
             right[i] = r + nr * envelope + mr

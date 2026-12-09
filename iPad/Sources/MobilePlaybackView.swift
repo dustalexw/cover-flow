@@ -284,8 +284,31 @@ struct MobileNowPlayingView: View {
         Slider(value: $player.volume, in: 0...1).accessibilityLabel("Player volume")
         if let status = player.analogFXStatus {
           // Vinyl or cassette sound effects: lit while sounding, struck through when off.
-          Button {
-            UserDefaults.standard.set(!status.enabled, forKey: AnalogSettings.Key.enabled)
+          Menu {
+            Toggle(
+              "Sound Effects",
+              isOn: Binding(
+                get: { status.enabled },
+                set: { UserDefaults.standard.set($0, forKey: AnalogSettings.Key.enabled) }))
+            if status.media == .vinyl {
+              Picker(
+                "Turntable Speed",
+                selection: Binding(
+                  get: { AnalogSettings.load().speed },
+                  set: { UserDefaults.standard.set($0.rawValue, forKey: AnalogSettings.Key.speed) })
+              ) {
+                ForEach(VinylSpeed.allCases) { Text($0.label).tag($0) }
+              }
+            }
+            Picker(
+              "Intensity",
+              selection: Binding(
+                get: { (AnalogSettings.load().intensity * 4).rounded() / 4 },
+                set: { UserDefaults.standard.set($0, forKey: AnalogSettings.Key.intensity) })
+            ) {
+              ForEach([0.5, 1.0, 1.5, 2.0, 3.0], id: \.self) { Text("\(Int($0 * 100)) %").tag($0) }
+            }
+            Button("Reset Pitch") { UserDefaults.standard.set(0.0, forKey: AnalogSettings.Key.pitch) }
           } label: {
             Image(systemName: status.media == .vinyl ? "record.circle" : "recordingtape")
               .symbolRenderingMode(.hierarchical)

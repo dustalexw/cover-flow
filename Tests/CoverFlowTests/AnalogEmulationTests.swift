@@ -58,6 +58,7 @@ final class AnalogEmulationTests: XCTestCase {
 
     func testParametersFollowMediaMasterToggleAndPlayback() {
         var settings = AnalogSettings()
+        settings.intensity = 1
         XCTAssertFalse(AnalogFXParameters.make(settings: settings, media: .cd, playing: true).isActive)
 
         let vinyl = AnalogFXParameters.make(settings: settings, media: .vinyl, playing: true)
@@ -529,7 +530,9 @@ final class AnalogEmulationTests: XCTestCase {
     // MARK: Finer control
 
     func testDefaultSettingsKeepTheStandardSound() {
-        let vinyl = AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: true)
+        var standard = AnalogSettings()
+        standard.intensity = 1
+        let vinyl = AnalogFXParameters.make(settings: standard, media: .vinyl, playing: true)
         XCTAssertEqual(vinyl.rumbleScale, 1, accuracy: 1e-6)
         XCTAssertEqual(vinyl.warpScale, 1, accuracy: 1e-6)
         XCTAssertEqual(vinyl.grooveWear, 1, accuracy: 1e-6)
@@ -537,7 +540,7 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertEqual(vinyl.stereoWidth, 0.94, accuracy: 1e-6)
         XCTAssertEqual(vinyl.crackle, 0)
         XCTAssertFalse(vinyl.shellac)
-        let tape = AnalogFXParameters.make(settings: AnalogSettings(), media: .cassette, playing: true)
+        let tape = AnalogFXParameters.make(settings: standard, media: .cassette, playing: true)
         XCTAssertEqual(tape.flutterScale, 1, accuracy: 1e-6)
         XCTAssertEqual(tape.saturationScale, 1, accuracy: 1e-6)
         XCTAssertEqual(tape.azimuthScale, 1, accuracy: 1e-6)
@@ -617,5 +620,86 @@ final class AnalogEmulationTests: XCTestCase {
         let gap = rmsDB(out[Int(0.6 * fs)..<Int(1.0 * fs)])
         XCTAssertGreaterThan(echo, -50)
         XCTAssertGreaterThan(echo, gap + 20)
+    }
+
+    // MARK: Turntable, intensity and immersion
+
+    func testIntensityAndSlidersGoPastTheOldMaximum() {
+        var s = AnalogSettings()
+        s.intensity = 1
+        s.surfaceNoise = 2
+        XCTAssertEqual(AnalogFXParameters.make(settings: s, media: .vinyl, playing: true).surfaceNoise, 2, accuracy: 1e-6)
+        s.intensity = 3
+        XCTAssertEqual(AnalogFXParameters.make(settings: s, media: .vinyl, playing: true).surfaceNoise, 6, accuracy: 1e-6)
+        s.intensity = 0
+        XCTAssertEqual(AnalogFXParameters.make(settings: s, media: .vinyl, playing: true).surfaceNoise, 0)
+        XCTAssertEqual(AnalogSettings().intensity, 1.5, "louder than the calibrated level by default")
+
+        func noise(_ amount: Float) -> Double {
+            let dsp = AnalogDSP()
+            dsp.apply(AnalogFXParameters(surfaceNoise: amount, noiseOn: true))
+            return rmsDB(run(dsp, seconds: 2).left[24_000...])
+        }
+        XCTAssertGreaterThan(noise(4), noise(1) + 12, "200 % at 200 % intensity is far louder")
+    }
+
+    func testTurntableSpeedAgainstTheRecord() {
+        var s = AnalogSettings()
+        s.speed = .rpm45
+        XCTAssertEqual(s.transportRate(media: .vinyl, recordSpeed: .rpm33), 45 / (100.0 / 3), accuracy: 1e-9)
+        XCTAssertEqual(s.transportRate(media: .vinyl, recordSpeed: .rpm45), 1, accuracy: 1e-9)
+        s.speed = .rpm33
+        s.pitch = 0.3
+        XCTAssertEqual(s.transportRate(media: .vinyl, recordSpeed: .rpm33), 1.08, accuracy: 1e-9, "held to the ±8 % range")
+        s.pitchRange = .extreme
+        XCTAssertEqual(s.transportRate(media: .vinyl, recordSpeed: .rpm33), 1.3, accuracy: 1e-9)
+        XCTAssertEqual(s.transportRate(media: .cassette, recordSpeed: .rpm78), 1.3, accuracy: 1e-9, "a deck's pitch control")
+        XCTAssertEqual(s.transportRate(media: .cd, recordSpeed: .rpm33), 1)
+        s.enabled = false
+        XCTAssertEqual(s.transportRate(media: .vinyl, recordSpeed: .rpm78), 1)
+
+        var lp = album(genre: "Rock")
+        lp.trackIDs = (0..<10).map { _ in UUID() }
+        XCTAssertEqual(VinylSpeed.record(for: lp), .rpm33)
+        var single = album()
+        single.trackIDs = [UUID(), UUID()]
+        XCTAssertEqual(VinylSpeed.record(for: single), .rpm45)
+        var shellac = album(genre: "Jazz; 78")
+        shellac.trackIDs = lp.trackIDs
+        XCTAssertEqual(VinylSpeed.record(for: shellac), .rpm78)
+        XCTAssertTrue(AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: true, recordSpeed: .rpm78).shellac)
+    }
+
+    func testRunOutGrooveKeepsTheRecordTurning() {
+        let p = AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: false, runningOut: true)
+        XCTAssertTrue(p.noiseOn && p.runout)
+        XCTAssertFalse(AnalogFXParameters.make(settings: AnalogSettings(), media: .cassette, playing: false, runningOut: true).runout)
+
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters(rotationSeconds: 0.5, vinylColor: 1, noiseOn: true, runout: true))
+        let out = run(dsp, seconds: 2.2).left
+        // A thump every half second.
+        let peaks = stride(from: 0, to: out.count - 4_800, by: 4_800).map { out[$0..<($0 + 4_800)].map { abs($0) }.max() ?? 0 }
+        XCTAssertGreaterThanOrEqual(peaks.filter { $0 > 0.02 }.count, 3)
+    }
+
+    func testInnerGrooveGrowsTowardTheEndOfTheSide() {
+        let early = AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: true, sidePosition: 0.3)
+        let late = AnalogFXParameters.make(settings: AnalogSettings(), media: .vinyl, playing: true, sidePosition: 1)
+        XCTAssertEqual(early.innerGroove, 0)
+        XCTAssertGreaterThan(late.innerGroove, 0.3)
+    }
+
+    func testAutoReverseClunksAndDropsOut() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters(tapeColor: 1, noiseOn: true))
+        let fs = dsp.sampleRate
+        _ = run(dsp, seconds: 0.5) { Float(sin(2 * Double.pi * 440 * Double($0) / fs)) * 0.3 }
+        dsp.apply(AnalogFXParameters(tapeColor: 1, noiseOn: true, sideFlips: 1))
+        let out = run(dsp, seconds: 0.5) { Float(sin(2 * Double.pi * 440 * Double($0) / fs)) * 0.3 }.left
+        let peak = out[0..<Int(0.01 * fs)].map { abs($0) }.max() ?? 0
+        XCTAssertGreaterThan(Double(peak), 0.1, "the clunk")
+        XCTAssertLessThan(rmsDB(out[Int(0.15 * fs)..<Int(0.3 * fs)]), -40, "the music drops out while the head turns")
+        XCTAssertGreaterThan(rmsDB(out[Int(0.47 * fs)...]), -20, "and comes back")
     }
 }

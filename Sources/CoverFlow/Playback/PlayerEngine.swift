@@ -23,7 +23,16 @@ private struct PlaybackSnapshot: Codable {
 final class PlayerEngine: ObservableObject {
     @Published private(set) var queue: [UUID] = [] { didSet { refreshAnalogFX() } }
     @Published private(set) var currentIndex: Int? { didSet { refreshAnalogFX() } }
-    @Published private(set) var isPlaying = false { didSet { refreshAnalogFX() } }
+    @Published private(set) var isPlaying = false {
+        didSet {
+            if isPlaying && !oldValue {
+                runoutTask?.cancel(); runoutTask = nil
+                if runningOut { runningOut = false }
+                if skipSpinUp { skipSpinUp = false } else if !braking { runMotor(starting: true) }
+            }
+            refreshAnalogFX()
+        }
+    }
     @Published private(set) var isBuffering = false
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
@@ -93,6 +102,7 @@ final class PlayerEngine: ObservableObject {
         }
         player.onEnd = { [weak self] in
             guard let self else { return }
+            self.runOut()
             self.loadCurrent(autoplay: false)
             Announcer.announce("End of queue")
         }
@@ -129,16 +139,126 @@ final class PlayerEngine: ObservableObject {
     /// Points the analog emulation at the playing album's media and play state, and
     /// updates the indicator (which also follows mute and volume).
     func refreshAnalogFX() {
-        let parameters = AnalogFXParameters.make(settings: analogSettings, media: currentMedia,
+        let media = currentMedia
+        let record = VinylSpeed.record(for: currentAlbum)
+        followRecordSpeed(media: media, record: record)
+        let side = sideInfo()
+        // Turning from side A to side B while playing a cassette: auto-reverse.
+        if let side, let last = lastSide, side.albumID == last.albumID, side.isB, !last.isB, isPlaying, media == .cassette {
+            sideFlips += 1
+        }
+        lastSide = side.map { (albumID: $0.albumID, isB: $0.isB) }
+        let parameters = AnalogFXParameters.make(settings: analogSettings, media: media,
                                                  playing: isPlaying,
                                                  windSpeed: tapeWind.map { $0.direction * AnalogFXParameters.windSpeed } ?? 0,
-                                                 scratching: isScratching)
-        let status = AnalogFXStatus.make(media: currentMedia, settings: analogSettings, parameters: parameters,
-                                         hasTrack: hasTrack, audible: !isMuted && volume > 0)
+                                                 scratching: isScratching, recordSpeed: record,
+                                                 sidePosition: side.map { ($0.position * 20).rounded() / 20 } ?? 0,
+                                                 runningOut: runningOut, sideFlips: sideFlips)
+        let rate = hasTrack ? analogSettings.transportRate(media: media, recordSpeed: record) : 1
+        let status = AnalogFXStatus.make(media: media, settings: analogSettings, parameters: parameters,
+                                         hasTrack: hasTrack, audible: !isMuted && volume > 0,
+                                         recordSpeed: record, rate: rate)
         if status != analogFXStatus { analogFXStatus = status }
+        if rate != transportRate {
+            transportRate = rate
+            if motorRamp == nil { player.setTransport(rate: Float(rate)) }
+        }
         guard parameters != appliedAnalogFX else { return }
         appliedAnalogFX = parameters
         player.setAnalogFX(parameters)
+    }
+
+    // MARK: Turntable and deck
+
+    /// The playback speed the selector and pitch fader ask for (1 normal).
+    private(set) var transportRate = 1.0
+    /// A platter spinning up or braking (or a capstan settling), while it runs.
+    private var motorRamp: Task<Void, Never>?
+    private var braking = false
+    private var skipSpinUp = false
+    /// The stylus is in the run-out groove after the last track.
+    @Published private(set) var runningOut = false { didSet { refreshAnalogFX() } }
+    private var runoutTask: Task<Void, Never>?
+    private var sideFlips = 0
+    private var lastSide: (albumID: UUID, isB: Bool)?
+    private var speedAlbumID: UUID?
+
+    /// An automatic turntable switches to each new record's speed.
+    private func followRecordSpeed(media: PhysicalMedia, record: VinylSpeed) {
+        guard let albumID = currentAlbumID, albumID != speedAlbumID else { return }
+        speedAlbumID = albumID
+        guard media == .vinyl, analogSettings.enabled, analogSettings.autoSpeed, analogSettings.speed != record else { return }
+        UserDefaults.standard.set(record.rawValue, forKey: AnalogSettings.Key.speed)
+        analogSettings.speed = record
+    }
+
+    /// Where playback is on the record side (or tape side): the album's tracks split into
+    /// two halves by running time.
+    private func sideInfo() -> (albumID: UUID, isB: Bool, position: Double)? {
+        guard let album = currentAlbum, let trackID = currentTrackID,
+              let index = album.trackIDs.firstIndex(of: trackID) else { return nil }
+        let durations = album.trackIDs.map { max(0, library.track($0)?.duration ?? 0) }
+        let total = durations.reduce(0, +)
+        guard total > 0 else { return nil }
+        // Side A: the first tracks up to (and including the one crossing) half the length.
+        var sideA = 0, running = 0.0
+        while sideA < durations.count && running < total / 2 { running += durations[sideA]; sideA += 1 }
+        let isB = index >= sideA && album.trackIDs.count > 1
+        let sideStart = isB ? running : 0
+        let sideLength = isB ? total - running : running
+        let elapsed = durations[..<index].reduce(0, +) + min(currentTime, durations[index]) - sideStart
+        return (album.id, isB, sideLength > 0 ? max(0, min(1, elapsed / sideLength)) : 0)
+    }
+
+    /// Ramps the platter (or capstan) between stopped and full speed. A record takes
+    /// the motor time to spin up and brakes to a stop, pitch sliding with it; a tape
+    /// settles in a fraction of that.
+    private func runMotor(starting: Bool, then: (@MainActor () -> Void)? = nil) {
+        motorRamp?.cancel()
+        let media = currentMedia
+        guard analogSettings.enabled, analogSettings.motor, media == .vinyl || media == .cassette else {
+            motorRamp = nil
+            player.setTransport(rate: Float(transportRate))
+            then?()
+            return
+        }
+        let seconds = media == .vinyl ? max(0.1, min(4, analogSettings.motorSeconds)) : min(0.35, analogSettings.motorSeconds * 0.3)
+        let steps = max(4, Int(seconds * 120))
+        motorRamp = Task { @MainActor [weak self] in
+            for step in 1...steps {
+                try? await Task.sleep(nanoseconds: UInt64(seconds / Double(steps) * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                let t = Double(step) / Double(steps)
+                let base = self.transportRate
+                if starting {
+                    // Fast at first, easing into speed.
+                    let speed = 0.25 + 0.75 * (1 - (1 - t) * (1 - t))
+                    self.player.setTransport(rate: Float(base * speed), level: Float(min(1, 0.25 + 1.5 * t)))
+                } else {
+                    // Slowing ever more steeply as the brake bites, fading in the last part.
+                    let speed = 1 - 0.75 * pow(t, 1.4)
+                    self.player.setTransport(rate: Float(base * speed), level: Float(t < 0.6 ? 1 : max(0, 1 - (t - 0.6) / 0.4)))
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.motorRamp = nil
+            then?()
+            self.player.setTransport(rate: Float(self.transportRate))
+        }
+        if starting { player.setTransport(rate: Float(transportRate * 0.25), level: 0.25) }
+    }
+
+    /// The last track ended: a record carries on into the locked groove for a few turns.
+    private func runOut() {
+        runoutTask?.cancel()
+        guard currentMedia == .vinyl, analogSettings.enabled, analogSettings.runout else { return }
+        runningOut = true
+        let turns = VinylSpeed.record(for: currentAlbum).rotationSeconds / max(0.25, transportRate) * 5
+        runoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(turns * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.runningOut = false
+        }
     }
 
     // MARK: Tape transport
@@ -200,7 +320,7 @@ final class PlayerEngine: ObservableObject {
         guard let index = currentIndex, queue.indices.contains(index) else { return }
         if isScratching { endScratch() }
         let resume = isPlaying
-        if isPlaying { pause() }
+        if isPlaying { pause(immediately: true) }
         tapeWind = TapeWind(direction: direction, start: Date(), startPosition: queueTimeline().starts[index] + currentTime, resume: resume)
         windTimer?.invalidate()
         windTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -231,7 +351,7 @@ final class PlayerEngine: ObservableObject {
         guard let location = queueLocation(min(position, max(0, total - 1))) else { return }
         if location.index == currentIndex {
             seek(to: location.seconds)
-            if wind.resume { playbackRequested = true; player.play() }
+            if wind.resume { playbackRequested = true; skipSpinUp = true; player.play() }
         } else {
             currentIndex = location.index
             consecutiveFailures = 0
@@ -271,7 +391,7 @@ final class PlayerEngine: ObservableObject {
         player.setScratch(ScratchControl(active: true, offsetSeconds: 0, tape: tape, fromSpeed: resume ? 1 : 0))
         scratchTime = session.startTime
         isScratching = true
-        if isPlaying { pause() }
+        if isPlaying { pause(immediately: true) }
         // Decode what comes next, so the record can be pushed forwards as well as back.
         guard let index = currentIndex, let url = audioSource(at: index)?.url else { return }
         let start = session.startTime
@@ -314,7 +434,7 @@ final class PlayerEngine: ObservableObject {
         scratchSession = nil
         scratchDecode?.cancel(); scratchDecode = nil
         seek(to: session.startTime + session.offset)
-        if session.resume { playbackRequested = true; player.play() }
+        if session.resume { playbackRequested = true; skipSpinUp = true; player.play() }
         player.setScratch(ScratchControl(active: false, offsetSeconds: 0))
         player.setScratchFuture(nil)
         scratchTime = nil
@@ -387,7 +507,12 @@ final class PlayerEngine: ObservableObject {
             loadCurrent(autoplay: true, at: currentTime)
             return
         }
-        if isPlaying {
+        if braking {
+            // Caught it before it stopped: back up to speed.
+            braking = false
+            playbackRequested = true
+            runMotor(starting: true)
+        } else if isPlaying {
             pause()
         } else {
             playbackRequested = true
@@ -397,9 +522,28 @@ final class PlayerEngine: ObservableObject {
         scheduleSave()
     }
 
-    func pause() {
+    /// `immediately` skips the platter's brake (a hand on the record, a tape winding).
+    func pause(immediately: Bool = false) {
         playbackRequested = false
         failureSkip?.cancel()
+        if immediately, braking || motorRamp != nil {
+            braking = false
+            motorRamp?.cancel(); motorRamp = nil
+            player.setTransport(rate: Float(transportRate))
+        }
+        if !immediately, isPlaying, !braking, analogSettings.motor, analogSettings.enabled,
+           currentMedia == .vinyl || currentMedia == .cassette {
+            // The platter brakes (the tape winds down) before it stops.
+            braking = true
+            runMotor(starting: false) { [weak self] in
+                guard let self, self.braking else { return }
+                self.braking = false
+                self.player.pause()
+                self.scheduleSave()
+            }
+            return
+        }
+        braking = false
         player.pause()
         scheduleSave()
     }
@@ -697,6 +841,8 @@ final class PlayerEngine: ObservableObject {
         guard player.source != nil else { return }
         if time.isFinite { currentTime = time }
         observeScrobbling()
+        // Inner-groove wear follows the position on the side.
+        if currentMedia == .vinyl { refreshAnalogFX() }
         if isPlaying, Date().timeIntervalSince(lastPositionSave) > 10 {
             lastPositionSave = Date()
             saveNow()

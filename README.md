@@ -155,6 +155,22 @@ on the Dashboard):
 | Print-Through Echo | 0 % | a faint echo of what played 1.2 s earlier |
 | Mains Hum | 0 % | ground-loop hum at 50 or 60 Hz, for either |
 
+Every sound slider goes to 200 %, and **Effect Intensity** (100 % is calibrated to real
+media; the default is 150 %, up to 300 %) scales them all at once.
+
+**The turntable.** The speed selector (33⅓ / 45 / 78) works like a real one: each record
+has its own speed (LPs 33⅓, four tracks or fewer 45, a "78" or "Shellac" genre 78), and
+playing it at another speed runs it fast and high or slow and low, surface noise and all.
+Automatic speed switches to each record's speed, as an automatic turntable does; pick
+another to hear the difference. The pitch fader goes ±8 %, ±16 % or ±50 % (cassettes get
+it too). Pressing Play spins the platter up and Pause brakes it to a stop, pitch sliding
+with it (a tape settles in a fraction of that). Distortion grows over the last part of
+each side, the arm lifts with a tick when the record stops, and after the last track the
+stylus rides the locked run-out groove for a few turns. A cassette turns over to side B
+halfway through the album with an auto-reverse clunk, and its deck's capstan motor and
+mechanism can be heard faintly underneath. Click the record or cassette button in the
+player for the speed selector, pitch, intensity and condition presets.
+
 The noise, clicks, scratching and hiss all follow the volume control, at the same level
 against the music whatever the volume. While a record or cassette is playing, a record
 or cassette button sits beside the volume control: lit while its sound effects are
