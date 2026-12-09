@@ -310,7 +310,7 @@ struct MobileNowPlayingView: View {
             }
             Button("Reset Pitch") { UserDefaults.standard.set(0.0, forKey: AnalogSettings.Key.pitch) }
           } label: {
-            Image(systemName: status.media == .vinyl ? "record.circle" : status.media == .eightTrack ? "8.square" : "recordingtape")
+            Image(systemName: status.media == .vinyl ? "record.circle" : status.media == .eightTrack ? "8.square" : status.media == .cd ? "opticaldisc" : "recordingtape")
               .symbolRenderingMode(.hierarchical)
               .foregroundStyle(status.sounding ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
               .overlay {

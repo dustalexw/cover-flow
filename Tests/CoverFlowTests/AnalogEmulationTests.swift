@@ -59,7 +59,10 @@ final class AnalogEmulationTests: XCTestCase {
     func testParametersFollowMediaMasterToggleAndPlayback() {
         var settings = AnalogSettings()
         settings.intensity = 1
+        XCTAssertTrue(AnalogFXParameters.make(settings: settings, media: .cd, playing: true).isActive, "CD player effects")
+        settings.cdEnabled = false
         XCTAssertFalse(AnalogFXParameters.make(settings: settings, media: .cd, playing: true).isActive)
+        settings.cdEnabled = true
 
         let vinyl = AnalogFXParameters.make(settings: settings, media: .vinyl, playing: true)
         XCTAssertEqual(vinyl.surfaceNoise, 0.25, accuracy: 1e-6)
@@ -514,7 +517,10 @@ final class AnalogEmulationTests: XCTestCase {
             let p = AnalogFXParameters.make(settings: settings, media: media, playing: playing)
             return AnalogFXStatus.make(media: media, settings: settings, parameters: p, hasTrack: hasTrack, audible: audible)
         }
-        XCTAssertNil(status(.cd))
+        var noCD = AnalogSettings()
+        noCD.cdEnabled = false
+        XCTAssertNil(status(.cd, noCD))
+        XCTAssertEqual(status(.cd)?.media, .cd)
         XCTAssertNil(status(.vinyl, hasTrack: false))
         XCTAssertEqual(status(.vinyl), AnalogFXStatus(media: .vinyl, enabled: true, sounding: true))
         XCTAssertEqual(status(.cassette, playing: false), AnalogFXStatus(media: .cassette, enabled: true, sounding: false),
@@ -751,5 +757,75 @@ final class AnalogEmulationTests: XCTestCase {
         let quiet = rmsDB(out[Int(3 * fs)..<Int(6 * fs)])
         XCTAssertGreaterThan(bleed, -55)
         XCTAssertGreaterThan(bleed, quiet + 20)
+    }
+
+    // MARK: Compact Disc
+
+    func testCDParametersAndPresets() {
+        var s = AnalogSettings()
+        s.intensity = 1
+        let clean = AnalogFXParameters.make(settings: s, media: .cd, playing: true)
+        XCTAssertEqual(clean.cdColor, 1)
+        XCTAssertEqual(clean.cdScratches, 0, "a pristine disc by default")
+        XCTAssertEqual(clean.cdDrive, 0.15, accuracy: 1e-6)
+        XCTAssertEqual(clean.tapeColor, 0)
+        XCTAssertEqual(clean.vinylColor, 0)
+        let d = defaults()
+        XCTAssertEqual(CDCondition.matching(AnalogSettings.load(d)), .pristine)
+        CDCondition.library.apply(to: d)
+        XCTAssertEqual(AnalogSettings.load(d).cdScratches, 0.6, accuracy: 1e-9)
+        s.cdMechanics = false
+        XCTAssertEqual(AnalogFXParameters.make(settings: s, media: .cd, playing: true, cdSpinUps: 2, cdSeeks: 3).cdSeeks, 0)
+        s.cdMechanics = true
+        XCTAssertEqual(AnalogFXParameters.make(settings: s, media: .cd, playing: true, cdSpinUps: 2, cdSeeks: 3).cdSeeks, 3)
+    }
+
+    func testCleanCDIsUntouchedWithoutDriveNoise() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters(noiseOn: true, cdColor: 1))
+        let fs = dsp.sampleRate
+        let input: (Int) -> Float = { Float(sin(2 * Double.pi * 1000 * Double($0) / fs)) * 0.5 }
+        let out = run(dsp, seconds: 1, input: input).left
+        // The same tone, 4 ms later (the shared delay line).
+        let lag = Int(0.004 * fs)
+        var error = 0.0
+        for i in 10_000..<40_000 { error = max(error, abs(Double(out[i] - input(i - lag)))) }
+        XCTAssertLessThan(error, 0.01)
+    }
+
+    func testScratchedDiscSkipsAndAntiSkipDropsOut() {
+        func play(_ antiSkip: Bool) -> [Float] {
+            let dsp = AnalogDSP()
+            dsp.apply(AnalogFXParameters(noiseOn: true, cdColor: 1, cdScratches: 6, cdAntiSkip: antiSkip))
+            let fs = dsp.sampleRate
+            return run(dsp, seconds: 6) { Float(sin(2 * Double.pi * 440 * Double($0) / fs)) * 0.5 }.left
+        }
+        // A pure tone through a clean player never deviates from its envelope; errors show
+        // as samples far from where the sine should be.
+        let scratched = play(false)
+        let fs = 48_000.0, lag = Int(0.004 * fs)
+        var deviations = 0
+        for i in 48_000..<scratched.count where abs(Double(scratched[i]) - sin(2 * Double.pi * 440 * Double(i - lag) / fs) * 0.5) > 0.05 {
+            deviations += 1
+        }
+        XCTAssertGreaterThan(deviations, 1_000, "skips and read errors")
+        let portable = play(true)
+        var streak = 0, longest = 0
+        for i in 48_000..<portable.count {
+            streak = abs(portable[i]) < 0.001 ? streak + 1 : 0
+            longest = max(longest, streak)
+        }
+        XCTAssertGreaterThan(longest, 300, "anti-skip drops out instead")
+    }
+
+    func testCDMechanicsMakeSounds() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters(noiseOn: true, cdColor: 1))
+        _ = run(dsp, seconds: 0.2)
+        dsp.apply(AnalogFXParameters(noiseOn: true, cdColor: 1, cdSpinUps: 1, cdTrayLoads: 1))
+        let spin = run(dsp, seconds: 1.2).left
+        XCTAssertGreaterThan(rmsDB(spin[0...]), -70)
+        dsp.apply(AnalogFXParameters(noiseOn: true, cdColor: 1, cdSpinUps: 1, cdTrayLoads: 1, cdSeeks: 1))
+        XCTAssertGreaterThan(rmsDB(run(dsp, seconds: 0.15).left[0...]), -75)
     }
 }

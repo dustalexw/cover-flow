@@ -137,7 +137,7 @@ struct AnalogFXIndicator: View {
             Button {
                 if NSEvent.modifierFlags.contains(.option) { enabled.toggle() } else { showControls.toggle() }
             } label: {
-                Image(systemName: status.media == .vinyl ? "record.circle" : status.media == .eightTrack ? "8.square" : "recordingtape")
+                Image(systemName: status.media == .vinyl ? "record.circle" : status.media == .eightTrack ? "8.square" : status.media == .cd ? "opticaldisc" : "recordingtape")
                     .overlay {
                         if !status.enabled {
                             Rectangle().frame(width: size * 0.62, height: 1.5).rotationEffect(.degrees(-45))

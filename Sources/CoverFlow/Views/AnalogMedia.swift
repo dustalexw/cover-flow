@@ -1185,6 +1185,11 @@ struct AnalogEmulationSettings: View {
     @AppStorage(AnalogSettings.Key.trackWander) private var trackWander = AnalogSettings.Default.trackWander
     @AppStorage(AnalogSettings.Key.squeal) private var squeal = AnalogSettings.Default.squeal
     @AppStorage(AnalogSettings.Key.programChange) private var programChange = true
+    @AppStorage(AnalogSettings.Key.cdEnabled) private var cdEnabled = true
+    @AppStorage(AnalogSettings.Key.cdDrive) private var cdDrive = AnalogSettings.Default.cdDrive
+    @AppStorage(AnalogSettings.Key.cdScratches) private var cdScratches = AnalogSettings.Default.cdScratches
+    @AppStorage(AnalogSettings.Key.cdPreEmphasis) private var cdPreEmphasis = false
+    @AppStorage(AnalogSettings.Key.cdMechanics) private var cdMechanics = true
 
     /// The current values, for showing which condition preset they match.
     private var current: AnalogSettings {
@@ -1311,6 +1316,22 @@ struct AnalogEmulationSettings: View {
                 Toggle("Auto-reverse to side B halfway through the album", isOn: $autoReverse)
             }
             .disabled(!enabled)
+        }
+
+        Section("Compact Disc") {
+            Toggle("CD player effects", isOn: $cdEnabled)
+                .disabled(!enabled)
+            Group {
+                percentSlider("Drive & Laser Noise", value: $cdDrive, reset: AnalogSettings.Default.cdDrive)
+                percentSlider("Disc Scratches (Skips & Read Errors)", value: $cdScratches, reset: AnalogSettings.Default.cdScratches)
+                CDQuickControls()
+                Toggle("Undecoded pre-emphasis (bright early discs)", isOn: $cdPreEmphasis)
+                Toggle("Tray, spin-up and laser seek sounds", isOn: $cdMechanics)
+            }
+            .disabled(!enabled || !cdEnabled)
+            Text("A clean disc plays bit-perfect, so these are the player around it: the tray pulling in and the disc spinning up, the laser seeking when you skip, the spindle’s faint whine. A scratched disc stutters, repeats a moment or glitches as the player conceals what it can’t read; a portable player’s anti-skip memory turns those into short dropouts. The first players used 14-bit converters and steep analogue filters, some discs were pre-emphasised for players that never decoded it, and Mega Bass is the Discman’s bass boost.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
 
         Section("8-Track") {
@@ -1456,6 +1477,20 @@ struct AnalogQuickControls: View {
             Toggle("\(media.shortLabel) sound effects", isOn: $enabled)
             AnalogIntensitySlider()
                 .disabled(!enabled)
+            if media == .cd {
+                CDQuickControls()
+                    .disabled(!enabled)
+            } else {
+                analogControls
+            }
+            Text("Every effect has its own slider in Settings › Analog Emulation.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+        .frame(width: 400)
+    }
+
+    @ViewBuilder private var analogControls: some View {
             if media == .vinyl {
                 TurntableControls(compact: true)
                     .disabled(!enabled)
@@ -1486,11 +1521,28 @@ struct AnalogQuickControls: View {
             }
             .disabled(!enabled)
             }
-            Text("Every effect has its own slider in Settings › Analog Emulation.")
-                .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// The CD player's quick controls: disc condition, anti-skip and Mega Bass.
+struct CDQuickControls: View {
+    @AppStorage(AnalogSettings.Key.cdScratches) private var scratches = AnalogSettings.Default.cdScratches
+    @AppStorage(AnalogSettings.Key.cdAntiSkip) private var antiSkip = false
+    @AppStorage(AnalogSettings.Key.cdMegaBass) private var megaBass = false
+    @AppStorage(AnalogSettings.Key.cdConverter) private var converter: CDConverter = .modern
+
+    var body: some View {
+        LabeledContent("Disc Condition") {
+            Menu(CDCondition.allCases.first { abs($0.scratches - scratches) < 0.005 }?.label ?? "Custom") {
+                ForEach(CDCondition.allCases) { preset in Button(preset.label) { preset.apply() } }
+            }
+            .fixedSize()
         }
-        .formStyle(.grouped)
-        .frame(width: 400)
+        Toggle("Portable player anti-skip", isOn: $antiSkip)
+        Toggle("Mega Bass", isOn: $megaBass)
+        Picker("Converter", selection: $converter) {
+            ForEach(CDConverter.allCases) { Text($0.label).tag($0) }
+        }
     }
 }
 
