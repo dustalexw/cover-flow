@@ -310,7 +310,7 @@ struct MobileNowPlayingView: View {
             }
             Button("Reset Pitch") { UserDefaults.standard.set(0.0, forKey: AnalogSettings.Key.pitch) }
           } label: {
-            Image(systemName: status.media == .vinyl ? "record.circle" : "recordingtape")
+            Image(systemName: status.media == .vinyl ? "record.circle" : status.media == .eightTrack ? "8.square" : "recordingtape")
               .symbolRenderingMode(.hierarchical)
               .foregroundStyle(status.sounding ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
               .overlay {
@@ -318,7 +318,7 @@ struct MobileNowPlayingView: View {
               }
               .frame(width: 44, height: 44)
           }
-          .accessibilityLabel(status.media == .vinyl ? "Vinyl sound effects" : "Cassette sound effects")
+          .accessibilityLabel("\(status.media.shortLabel) sound effects")
           .accessibilityValue(status.enabled ? (status.sounding ? "On, playing" : "On, quiet") : "Off")
         }
       }

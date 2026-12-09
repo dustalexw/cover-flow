@@ -559,7 +559,7 @@ extension MusicLookupClient {
     func artCandidates(_ match: ArtworkMatch, source: ArtSource, editions: Bool = true, fanartKey: String? = nil,
                        format: PhysicalMedia = .cd) async -> [ArtCandidate] {
         let group = match.id.uuidString.lowercased()
-        let edition = format == .vinyl || format == .cassette
+        let edition = format == .vinyl || format == .cassette || format == .eightTrack
         let cacheKey = "\(source.rawValue)|\(group)|\(source == .coverArtArchive && editions)|\(source == .discogs || (source == .coverArtArchive && edition) ? format.rawValue : "")"
         if let cached = candidateCache[cacheKey] { return cached }
         var result: [ArtCandidate] = []
@@ -752,6 +752,7 @@ extension PhysicalMedia {
         switch self {
         case .vinyl: return format.contains("vinyl")
         case .cassette: return format.contains("cassette")
+        case .eightTrack: return format.contains("8-track") || format.contains("8 track") || format.contains("cartridge")
         case .cd: return format.contains("cd") && !format.contains("dvd") && !format.contains("vcd")
         case .auto: return false
         }
@@ -836,6 +837,7 @@ extension MusicLookupClient {
         switch format {
         case .vinyl: return "Vinyl"
         case .cassette: return "Cassette"
+        case .eightTrack: return "8-Track Cartridge"
         case .cd, .auto: return "CD"
         }
     }

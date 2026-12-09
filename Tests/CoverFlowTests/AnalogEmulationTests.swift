@@ -702,4 +702,54 @@ final class AnalogEmulationTests: XCTestCase {
         XCTAssertLessThan(rmsDB(out[Int(0.15 * fs)..<Int(0.3 * fs)]), -40, "the music drops out while the head turns")
         XCTAssertGreaterThan(rmsDB(out[Int(0.47 * fs)...]), -20, "and comes back")
     }
+
+    // MARK: 8-track
+
+    func testEightTrackFromGenreTag() {
+        XCTAssertEqual(PhysicalMedia.automatic(year: 1974, genre: "Rock, 8-Track"), .eightTrack)
+        XCTAssertEqual(PhysicalMedia.automatic(year: 1974, genre: "Eight Track"), .eightTrack)
+        XCTAssertEqual(PhysicalMedia.automatic(year: 1974, genre: "Soul; 8track"), .eightTrack)
+        XCTAssertEqual(PhysicalMedia.automatic(year: 1974, genre: "Rock"), .vinyl, "the decade alone still says vinyl")
+        XCTAssertEqual(PhysicalMedia(rawValue: "eightTrack"), .eightTrack)
+    }
+
+    func testEightTrackSoundsLikeOne() {
+        var s = AnalogSettings()
+        s.intensity = 1
+        let p = AnalogFXParameters.make(settings: s, media: .eightTrack, playing: true, programChanges: 3)
+        XCTAssertEqual(p.tapeColor, 1)
+        XCTAssertEqual(p.hiss, 0.35, accuracy: 1e-6)
+        XCTAssertGreaterThan(p.hiss, AnalogFXParameters.make(settings: s, media: .cassette, playing: true).hiss)
+        XCTAssertEqual(p.crosstalk, 0.3, accuracy: 1e-6)
+        XCTAssertGreaterThan(p.tapeAge, 0.3, "duller than a cassette")
+        XCTAssertEqual(p.programChanges, 3)
+        XCTAssertEqual(p.vinylColor, 0)
+        s.programChange = false
+        XCTAssertEqual(AnalogFXParameters.make(settings: s, media: .eightTrack, playing: true, programChanges: 3).programChanges, 0)
+        XCTAssertEqual(s.transportRate(media: .eightTrack, recordSpeed: .rpm33), 1)
+        XCTAssertNotNil(AnalogFXStatus.make(media: .eightTrack, settings: s, parameters: p, hasTrack: true, audible: true))
+    }
+
+    func testProgramChangeKaChunk() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters(tapeColor: 1, noiseOn: true))
+        let fs = dsp.sampleRate
+        _ = run(dsp, seconds: 0.5) { Float(sin(2 * Double.pi * 440 * Double($0) / fs)) * 0.3 }
+        dsp.apply(AnalogFXParameters(tapeColor: 1, noiseOn: true, programChanges: 1))
+        let out = run(dsp, seconds: 1) { Float(sin(2 * Double.pi * 440 * Double($0) / fs)) * 0.3 }.left
+        XCTAssertLessThan(rmsDB(out[Int(0.25 * fs)..<Int(0.6 * fs)]), -40, "a gap while the head moves")
+        XCTAssertGreaterThan(rmsDB(out[Int(0.85 * fs)...]), -20, "then the next program")
+    }
+
+    func testCrosstalkBleedsAnotherProgram() {
+        let dsp = AnalogDSP()
+        dsp.apply(AnalogFXParameters(tapeColor: 1, noiseOn: false, crosstalk: 1))
+        let fs = dsp.sampleRate
+        // A burst at the start, then silence: it bleeds back 7.3 s later.
+        let out = run(dsp, seconds: 8) { i in i < Int(0.5 * fs) ? Float(sin(2 * Double.pi * 1000 * Double(i) / fs)) * 0.5 : 0 }.left
+        let bleed = rmsDB(out[Int(7.4 * fs)..<Int(7.7 * fs)])
+        let quiet = rmsDB(out[Int(3 * fs)..<Int(6 * fs)])
+        XCTAssertGreaterThan(bleed, -55)
+        XCTAssertGreaterThan(bleed, quiet + 20)
+    }
 }

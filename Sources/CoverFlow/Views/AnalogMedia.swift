@@ -53,6 +53,7 @@ extension PhysicalMedia {
         case .cd: return "opticaldisc"
         case .vinyl: return "circle.circle.fill"
         case .cassette: return "recordingtape"
+        case .eightTrack: return "8.square"
         case .auto: return "wand.and.stars"
         }
     }
@@ -76,7 +77,7 @@ struct MediaSelector: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        .help("Show albums as Compact Disc, Vinyl LP, Cassette, or Auto (from each album’s genre tag or release decade)")
+        .help("Show albums as Compact Disc, Vinyl LP, Cassette, 8-Track, or Auto (from each album’s genre tag or release decade)")
         .accessibilityLabel("Physical media")
         .accessibilityValue(media.label)
     }
@@ -1178,6 +1179,12 @@ struct AnalogEmulationSettings: View {
     @AppStorage(AnalogSettings.Key.runout) private var runout = true
     @AppStorage(AnalogSettings.Key.transportNoise) private var transportNoise = AnalogSettings.Default.transportNoise
     @AppStorage(AnalogSettings.Key.autoReverse) private var autoReverse = true
+    @AppStorage(AnalogSettings.Key.eightHiss) private var eightHiss = AnalogSettings.Default.eightHiss
+    @AppStorage(AnalogSettings.Key.eightWow) private var eightWow = AnalogSettings.Default.eightWow
+    @AppStorage(AnalogSettings.Key.crosstalk) private var crosstalk = AnalogSettings.Default.crosstalk
+    @AppStorage(AnalogSettings.Key.trackWander) private var trackWander = AnalogSettings.Default.trackWander
+    @AppStorage(AnalogSettings.Key.squeal) private var squeal = AnalogSettings.Default.squeal
+    @AppStorage(AnalogSettings.Key.programChange) private var programChange = true
 
     /// The current values, for showing which condition preset they match.
     private var current: AnalogSettings {
@@ -1194,7 +1201,7 @@ struct AnalogEmulationSettings: View {
             Picker("Show albums as", selection: $media) {
                 ForEach(PhysicalMedia.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
             }
-            Text("Auto picks from an album’s genre tag (“Vinyl”, “LP”, “Cassette”, “Tape”, “CD”), otherwise its decade: before 1980 vinyl, the 1980s cassette, later CD. Right-click an album’s Record or Cassette button to choose its media yourself.")
+            Text("Auto picks from an album’s genre tag (“Vinyl”, “LP”, “Cassette”, “Tape”, “8-Track”, “CD”), otherwise its decade: before 1980 vinyl, the 1980s cassette, later CD. Right-click an album’s Record or Cassette button to choose its media yourself.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Toggle("Enable Physical Audio FX", isOn: $enabled)
@@ -1304,6 +1311,21 @@ struct AnalogEmulationSettings: View {
                 Toggle("Auto-reverse to side B halfway through the album", isOn: $autoReverse)
             }
             .disabled(!enabled)
+        }
+
+        Section("8-Track") {
+            Group {
+                percentSlider("Tape Hiss Level", value: $eightHiss, reset: AnalogSettings.Default.eightHiss)
+                percentSlider("Wow & Flutter", value: $eightWow, reset: AnalogSettings.Default.eightWow)
+                percentSlider("Program Crosstalk", value: $crosstalk, reset: AnalogSettings.Default.crosstalk)
+                percentSlider("Head Wander", value: $trackWander, reset: AnalogSettings.Default.trackWander)
+                percentSlider("Pinch Roller Squeal", value: $squeal, reset: AnalogSettings.Default.squeal)
+                Toggle("Program change ka-chunk", isOn: $programChange)
+            }
+            .disabled(!enabled)
+            Text("An 8-track holds the album as four programs of equal length, so a program change can cut a song in two: the foil splice ticks past, the head jumps with a ka-chunk and the music is gone for a moment. The Program button beside Play jumps to the next one. At 3¾ ips on narrow tracks it hisses more and sounds duller than a cassette, the neighbouring program bleeds through faintly, and the head drifts between tracks. Saturation, dropouts, tape age, transport noise and hum come from the cassette and deck settings.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
 
         Section("Deck") {
@@ -1431,7 +1453,7 @@ struct AnalogQuickControls: View {
 
     var body: some View {
         Form {
-            Toggle(media == .vinyl ? "Vinyl sound effects" : "Cassette sound effects", isOn: $enabled)
+            Toggle("\(media.shortLabel) sound effects", isOn: $enabled)
             AnalogIntensitySlider()
                 .disabled(!enabled)
             if media == .vinyl {
@@ -1451,6 +1473,7 @@ struct AnalogQuickControls: View {
             }
             Toggle(media == .vinyl ? "Motor start and brake" : "Tape start and stop", isOn: $motor)
                 .disabled(!enabled)
+            if media != .eightTrack {
             LabeledContent(media == .vinyl ? "Record Condition" : "Tape Condition") {
                 Menu("Choose") {
                     if media == .vinyl {
@@ -1462,6 +1485,7 @@ struct AnalogQuickControls: View {
                 .fixedSize()
             }
             .disabled(!enabled)
+            }
             Text("Every effect has its own slider in Settings › Analog Emulation.")
                 .font(.caption).foregroundStyle(.secondary)
         }

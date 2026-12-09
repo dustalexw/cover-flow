@@ -148,12 +148,20 @@ final class PlayerEngine: ObservableObject {
             sideFlips += 1
         }
         lastSide = side.map { (albumID: $0.albumID, isB: $0.isB) }
+        // An 8-track reaching the next quarter of the album changes program.
+        let program = currentProgram()
+        if let program, let last = lastProgram, program.albumID == last.albumID, program.number != last.number,
+           isPlaying, media == .eightTrack, Date() > programSeekUntil {
+            programChanges += 1
+        }
+        lastProgram = program
         let parameters = AnalogFXParameters.make(settings: analogSettings, media: media,
                                                  playing: isPlaying,
                                                  windSpeed: tapeWind.map { $0.direction * AnalogFXParameters.windSpeed } ?? 0,
                                                  scratching: isScratching, recordSpeed: record,
                                                  sidePosition: side.map { ($0.position * 20).rounded() / 20 } ?? 0,
-                                                 runningOut: runningOut, sideFlips: sideFlips)
+                                                 runningOut: runningOut, sideFlips: sideFlips,
+                                                 programChanges: programChanges)
         let rate = hasTrack ? analogSettings.transportRate(media: media, recordSpeed: record) : 1
         let status = AnalogFXStatus.make(media: media, settings: analogSettings, parameters: parameters,
                                          hasTrack: hasTrack, audible: !isMuted && volume > 0,
@@ -180,6 +188,12 @@ final class PlayerEngine: ObservableObject {
     @Published private(set) var runningOut = false { didSet { refreshAnalogFX() } }
     private var runoutTask: Task<Void, Never>?
     private var sideFlips = 0
+    private var programChanges = 0
+    private var lastProgram: (albumID: UUID, number: Int)?
+    /// Program changes aren't detected while the Program button's jump settles.
+    private var programSeekUntil = Date.distantPast
+    /// The playing 8-track's program, 1…4 (nil for anything else).
+    @Published private(set) var eightTrackProgram: Int?
     private var lastSide: (albumID: UUID, isB: Bool)?
     private var speedAlbumID: UUID?
 
@@ -210,13 +224,63 @@ final class PlayerEngine: ObservableObject {
         return (album.id, isB, sideLength > 0 ? max(0, min(1, elapsed / sideLength)) : 0)
     }
 
+    /// The album's running time and where playback is in it.
+    private func albumPosition() -> (album: Album, durations: [Double], elapsed: Double, total: Double)? {
+        guard let album = currentAlbum, let trackID = currentTrackID,
+              let index = album.trackIDs.firstIndex(of: trackID) else { return nil }
+        let durations = album.trackIDs.map { max(0, library.track($0)?.duration ?? 0) }
+        let total = durations.reduce(0, +)
+        guard total > 0 else { return nil }
+        return (album, durations, durations[..<index].reduce(0, +) + min(currentTime, durations[index]), total)
+    }
+
+    /// An 8-track holds the album as four programs of equal length: which one is playing.
+    private func currentProgram() -> (albumID: UUID, number: Int)? {
+        guard let position = albumPosition() else {
+            if eightTrackProgram != nil { eightTrackProgram = nil }
+            return nil
+        }
+        let number = min(4, Int(position.elapsed / position.total * 4) + 1)
+        let shown: Int? = currentMedia == .eightTrack ? number : nil
+        if shown != eightTrackProgram { eightTrackProgram = shown }
+        return (position.album.id, number)
+    }
+
+    /// The 8-track's Program button: on to the start of the next program (after 4, back to 1),
+    /// with the ka-chunk.
+    func nextProgram() {
+        player.synchronize()
+        guard currentMedia == .eightTrack, let position = albumPosition(), let program = currentProgram() else { return }
+        let nextNumber = program.number % 4 + 1
+        let target = position.total * Double(nextNumber - 1) / 4
+        // The track and time at that point of the album.
+        var running = 0.0, trackIndex = 0
+        while trackIndex < position.durations.count - 1 && running + position.durations[trackIndex] <= target {
+            running += position.durations[trackIndex]; trackIndex += 1
+        }
+        let trackID = position.album.trackIDs[trackIndex]
+        let seconds = max(0, target - running)
+        programSeekUntil = Date().addingTimeInterval(1.5)
+        programChanges += 1
+        refreshAnalogFX()
+        if trackID == currentTrackID {
+            seek(to: seconds)
+        } else if let index = queue.firstIndex(of: trackID) {
+            let resume = isPlaying
+            currentIndex = index
+            consecutiveFailures = 0
+            skipSpinUp = true
+            loadCurrent(autoplay: resume, at: seconds)
+        }
+    }
+
     /// Ramps the platter (or capstan) between stopped and full speed. A record takes
     /// the motor time to spin up and brakes to a stop, pitch sliding with it; a tape
     /// settles in a fraction of that.
     private func runMotor(starting: Bool, then: (@MainActor () -> Void)? = nil) {
         motorRamp?.cancel()
         let media = currentMedia
-        guard analogSettings.enabled, analogSettings.motor, media == .vinyl || media == .cassette else {
+        guard analogSettings.enabled, analogSettings.motor, media == .vinyl || media == .cassette || media == .eightTrack else {
             motorRamp = nil
             player.setTransport(rate: Float(transportRate))
             then?()
@@ -532,7 +596,7 @@ final class PlayerEngine: ObservableObject {
             player.setTransport(rate: Float(transportRate))
         }
         if !immediately, isPlaying, !braking, analogSettings.motor, analogSettings.enabled,
-           currentMedia == .vinyl || currentMedia == .cassette {
+           currentMedia == .vinyl || currentMedia == .cassette || currentMedia == .eightTrack {
             // The platter brakes (the tape winds down) before it stops.
             braking = true
             runMotor(starting: false) { [weak self] in
@@ -842,7 +906,7 @@ final class PlayerEngine: ObservableObject {
         if time.isFinite { currentTime = time }
         observeScrobbling()
         // Inner-groove wear follows the position on the side.
-        if currentMedia == .vinyl { refreshAnalogFX() }
+        if currentMedia == .vinyl || currentMedia == .eightTrack { refreshAnalogFX() }
         if isPlaying, Date().timeIntervalSince(lastPositionSave) > 10 {
             lastPositionSave = Date()
             saveNow()

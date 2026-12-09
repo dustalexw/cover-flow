@@ -8,6 +8,8 @@ import os
 /// The physical format an album is shown (and heard) as.
 enum PhysicalMedia: String, CaseIterable, Identifiable, Codable, Sendable {
     case cd, vinyl, cassette
+    /// The endless-loop 8-track cartridge: four programs, each a quarter of the album.
+    case eightTrack
     /// Pick from the album's genre tag ("Vinyl", "LP", "Cassette", "Tape", "CD"), or else its release decade.
     case auto
 
@@ -17,6 +19,7 @@ enum PhysicalMedia: String, CaseIterable, Identifiable, Codable, Sendable {
         case .cd: return "Compact Disc"
         case .vinyl: return "Vinyl LP"
         case .cassette: return "Cassette"
+        case .eightTrack: return "8-Track Cartridge"
         case .auto: return "Auto (from Metadata)"
         }
     }
@@ -25,6 +28,7 @@ enum PhysicalMedia: String, CaseIterable, Identifiable, Codable, Sendable {
         case .cd: return "CD"
         case .vinyl: return "Vinyl"
         case .cassette: return "Cassette"
+        case .eightTrack: return "8-Track"
         case .auto: return "Auto"
         }
     }
@@ -33,7 +37,10 @@ enum PhysicalMedia: String, CaseIterable, Identifiable, Codable, Sendable {
     /// (before 1980 vinyl, the 1980s cassette, later or unknown CD).
     static func automatic(year: Int?, genre: String?) -> PhysicalMedia {
         if let genre {
-            let words = Set(genre.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+            let lower = genre.lowercased()
+            let words = Set(lower.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+            if lower.contains("8-track") || lower.contains("8 track") || lower.contains("eight-track")
+                || lower.contains("eight track") || !words.isDisjoint(with: ["8track", "eighttrack", "stereo8"]) { return .eightTrack }
             if !words.isDisjoint(with: ["vinyl", "lp", "lps", "45", "78", "record", "records"]) { return .vinyl }
             if !words.isDisjoint(with: ["cassette", "cassettes", "tape", "tapes", "mixtape", "k7"]) { return .cassette }
             if !words.isDisjoint(with: ["cd", "cds"]) { return .cd }
@@ -219,6 +226,13 @@ struct AnalogSettings: Equatable {
         static let runout = "analog.vinyl.runout"
         static let transportNoise = "analog.cassette.transportNoise"
         static let autoReverse = "analog.cassette.autoReverse"
+        // 8-track
+        static let eightHiss = "analog.eight.hiss"
+        static let eightWow = "analog.eight.wowFlutter"
+        static let crosstalk = "analog.eight.crosstalk"
+        static let trackWander = "analog.eight.trackWander"
+        static let squeal = "analog.eight.squeal"
+        static let programChange = "analog.eight.programChange"
     }
 
     enum Default {
@@ -244,6 +258,11 @@ struct AnalogSettings: Equatable {
         static let motorSeconds = 0.8
         static let innerGroove = 0.3
         static let transportNoise = 0.2
+        static let eightHiss = 0.35
+        static let eightWow = 0.25
+        static let crosstalk = 0.3
+        static let trackWander = 0.3
+        static let squeal = 0.1
         /// The most a sound slider goes to (200 %).
         static let sliderMax = 2.0
     }
@@ -290,6 +309,16 @@ struct AnalogSettings: Equatable {
     var transportNoise = Default.transportNoise
     /// A cassette flips to side B halfway through the album with a clunk.
     var autoReverse = true
+    var eightHiss = Default.eightHiss
+    var eightWow = Default.eightWow
+    /// The neighbouring program bleeding through.
+    var crosstalk = Default.crosstalk
+    /// The head drifting between tracks: level and treble swaying.
+    var trackWander = Default.trackWander
+    /// Now and then the pinch roller or pad chirps.
+    var squeal = Default.squeal
+    /// The ka-chunk and gap when the cartridge changes program.
+    var programChange = true
 
     /// The speed playback runs at (1 is normal) for this media and record: the deck's
     /// speed against the record's, and the pitch fader.
@@ -298,7 +327,7 @@ struct AnalogSettings: Equatable {
         let fader = 1 + max(-pitchRange.fraction, min(pitchRange.fraction, pitch))
         switch media {
         case .vinyl: return speed.rpm / recordSpeed.rpm * fader
-        case .cassette: return fader
+        case .cassette, .eightTrack: return fader
         case .cd, .auto: return 1
         }
     }
@@ -346,6 +375,12 @@ struct AnalogSettings: Equatable {
         s.runout = defaults.object(forKey: Key.runout) as? Bool ?? true
         s.transportNoise = number(Key.transportNoise, Default.transportNoise)
         s.autoReverse = defaults.object(forKey: Key.autoReverse) as? Bool ?? true
+        s.eightHiss = number(Key.eightHiss, Default.eightHiss)
+        s.eightWow = number(Key.eightWow, Default.eightWow)
+        s.crosstalk = number(Key.crosstalk, Default.crosstalk)
+        s.trackWander = number(Key.trackWander, Default.trackWander)
+        s.squeal = number(Key.squeal, Default.squeal)
+        s.programChange = defaults.object(forKey: Key.programChange) as? Bool ?? true
         return s
     }
 
@@ -529,6 +564,15 @@ struct AnalogFXParameters: Equatable, Sendable {
     var transportNoise: Float = 0
     /// Bumped each time the cassette turns to its other side (auto-reverse clunk).
     var sideFlips = 0
+    // 8-track.
+    /// Another program bleeding through, 0…1.
+    var crosstalk: Float = 0
+    /// The head wandering between tracks, 0…1.
+    var trackWander: Float = 0
+    /// Occasional chirps from the pinch roller and pad, 0…1.
+    var squeal: Float = 0
+    /// Bumped each time the cartridge changes program (the ka-chunk).
+    var programChanges = 0
 
     /// How much faster than playing the tape winds.
     static let windSpeed = 16.0
@@ -540,7 +584,8 @@ struct AnalogFXParameters: Equatable, Sendable {
     /// `runningOut` is the stylus sitting in the run-out groove after the last track.
     static func make(settings: AnalogSettings, media: PhysicalMedia, playing: Bool,
                      windSpeed: Double = 0, scratching: Bool = false, recordSpeed: VinylSpeed? = nil,
-                     sidePosition: Double = 0, runningOut: Bool = false, sideFlips: Int = 0) -> AnalogFXParameters {
+                     sidePosition: Double = 0, runningOut: Bool = false, sideFlips: Int = 0,
+                     programChanges: Int = 0) -> AnalogFXParameters {
         var p = AnalogFXParameters()
         let record = recordSpeed ?? settings.speed
         p.scratching = scratching
@@ -590,6 +635,24 @@ struct AnalogFXParameters: Equatable, Sendable {
             p.hum = amount(settings.hum)
             p.transportNoise = amount(settings.transportNoise)
             p.sideFlips = settings.autoReverse ? sideFlips : 0
+        case .eightTrack:
+            // 3¾ ips on a quarter of the tape's width: hissier, wobblier and duller than a
+            // cassette, with the next program bleeding through.
+            p.hiss = amount(settings.eightHiss)
+            p.wowFlutter = amount(settings.eightWow)
+            p.tapeColor = 1
+            p.tapeType = .typeI
+            p.flutterScale = 1.4
+            p.saturationScale = scale(settings.saturation, standard: AnalogSettings.Default.saturation) * 1.2
+            p.dropouts = amount(settings.dropouts) * 1.5
+            p.azimuthScale = 1.5
+            p.tapeAge = max(0.35, unit(settings.tapeAge))
+            p.hum = amount(settings.hum)
+            p.transportNoise = amount(settings.transportNoise) * 1.3
+            p.crosstalk = amount(settings.crosstalk)
+            p.trackWander = amount(settings.trackWander)
+            p.squeal = amount(settings.squeal)
+            p.programChanges = settings.programChange ? programChanges : 0
         case .cd, .auto:
             break
         }
@@ -617,7 +680,7 @@ struct AnalogFXStatus: Equatable, Sendable {
     /// nil when there's nothing to show: no track, or a CD.
     static func make(media: PhysicalMedia, settings: AnalogSettings, parameters: AnalogFXParameters,
                      hasTrack: Bool, audible: Bool, recordSpeed: VinylSpeed? = nil, rate: Double = 1) -> AnalogFXStatus? {
-        guard hasTrack, media == .vinyl || media == .cassette else { return nil }
+        guard hasTrack, media == .vinyl || media == .cassette || media == .eightTrack else { return nil }
         let on = settings.enabled && parameters.isActive
         let making = parameters.noiseOn || parameters.windSpeed != 0 || parameters.scratching
         return AnalogFXStatus(media: media, enabled: settings.enabled, sounding: on && making && audible,
@@ -742,6 +805,10 @@ final class AnalogDSP {
     private var mechanismBand = (Biquad(), Biquad())
     // Auto-reverse: the music drops out while the head turns over.
     private var flipRemaining = 0, flipLength = 1
+    // 8-track: the other program bleeding through, the head wandering, chirps.
+    private var crossBand = Biquad(), crossLow = Biquad()
+    private var wander = 0.0, wanderCounter = 0
+    private var chirpLevel: Float = 0, chirpPhase = 0.0, chirpPitch = 2_800.0, chirpDecay: Float = 0
     // Print-through echo, one-pole low-passed.
     private var printLow: (Float, Float) = (0, 0), printCoefficient: Float = 0
     // Noise reduction "breathing": a follower of the music's level.
@@ -909,6 +976,8 @@ final class AnalogDSP {
         crackleBand = (Biquad(.bandPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate),
                        Biquad(.bandPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate))
         printCoefficient = Float(1 - exp(-2 * Double.pi * 4_000 / sampleRate))
+        crossBand = Biquad(.highPass, frequency: 250, q: 0.7, sampleRate: sampleRate)
+        crossLow = Biquad(.lowPass, frequency: 3_500, q: 0.7, sampleRate: sampleRate)
         mechanismBand = (Biquad(.bandPass, frequency: 260, q: 1.2, sampleRate: sampleRate),
                          Biquad(.bandPass, frequency: 310, q: 1.2, sampleRate: sampleRate))
         musicLevelCoefficient = Float(1 - exp(-1 / (0.04 * sampleRate)))
@@ -950,6 +1019,7 @@ final class AnalogDSP {
         let wasOn = parameters.noiseOn
         let wasWinding = parameters.windSpeed
         let wasFlips = parameters.sideFlips
+        let wasPrograms = parameters.programChanges
         parameters = next
         windTarget = Float(min(1, abs(next.windSpeed) / AnalogFXParameters.windSpeed))
         // The transport's buttons latch and release with a clunk.
@@ -983,6 +1053,17 @@ final class AnalogDSP {
             trigger(amplitude: 0.14, decayMs: 5, pan: 0.15)
             trigger(amplitude: 0.06, decayMs: 2, pan: -0.3)
             flipLength = Int(0.45 * sampleRate); flipRemaining = flipLength
+        }
+        // An 8-track changing program: the foil splice ticks past the sensor, the
+        // solenoid throws the head over with a ka-chunk, and the music is gone a moment.
+        if next.programChanges != wasPrograms && next.programChanges != 0 && next.tapeColor > 0 {
+            trigger(amplitude: 0.05, decayMs: 1, pan: 0.4)
+            thumpAmplitude = 0.14
+            thumpDecay = Float(exp(-1 / (0.04 * sampleRate)))
+            thumpPhase = 0
+            trigger(amplitude: 0.2, decayMs: 6, pan: -0.1)
+            trigger(amplitude: 0.09, decayMs: 3, pan: 0.2)
+            flipLength = Int(0.8 * sampleRate); flipRemaining = flipLength
         }
         // The arm lifting when a record stops.
         if next.needleDrop && wasOn && !next.noiseOn && next.vinylColor > 0 {
@@ -1076,6 +1157,8 @@ final class AnalogDSP {
         let humStep = 2 * Double.pi * p.humFrequency / max(0.25, p.transportRate) / sampleRate
         let motorStep = 2 * Double.pi * 175 / sampleRate
         let printDelay = Int(1.2 * sampleRate)
+        let crossDelay = Int(7.3 * sampleRate)
+        let chirpChance = p.squeal * 0.08 / Float(sampleRate)
         let surfaceBoost: Float = p.shellac ? 1.7 : 1
         let width = p.shellac ? 0 : p.stereoWidth
         let grooveDistortion = 0.035 * (p.grooveWear + 6 * p.innerGroove) * p.cartridge.distortion * (p.shellac ? 1.5 : 1)
@@ -1190,6 +1273,23 @@ final class AnalogDSP {
                 printLow.1 += (historyR[index] - printLow.1) * printCoefficient
                 let level = 0.04 * p.printThrough * color
                 l += printLow.0 * level; r += printLow.1 * level
+            }
+            // 8-track: the next program faintly underneath, and the head drifting between
+            // tracks (the level and treble sway).
+            if p.crosstalk > 0, color > 0.0001, historyCount > crossDelay {
+                let index = (historyWrite - 1 - crossDelay) & historyMask
+                let bleed = crossLow.process(crossBand.process((historyL[index] + historyR[index]) * 0.5))
+                let level = 0.03 * p.crosstalk * color
+                l += bleed * level; r += bleed * level * 0.8
+            }
+            if p.trackWander > 0 {
+                wanderCounter += 1
+                if wanderCounter >= 256 {
+                    wanderCounter = 0
+                    wander = min(1, max(-1, wander * 0.998 + Double(noise.bipolar()) * 0.03))
+                }
+                let g = 1 + 0.17 * p.trackWander * Float(wander)
+                l *= g; r *= g
             }
             if p.noiseReduction != .off {
                 musicLevel += (min(1, abs(l) + abs(r)) - musicLevel) * musicLevelCoefficient
@@ -1319,6 +1419,22 @@ final class AnalogDSP {
                     let amount = p.transportNoise * color
                     nl += (whine + mechanismBand.0.process(noise.gaussian()) * 0.004) * amount
                     nr += (whine * 0.8 + mechanismBand.1.process(noise.gaussian()) * 0.004) * amount
+                }
+                if p.squeal > 0 {
+                    // The pinch roller or pressure pad chirping now and then.
+                    if chirpLevel < 0.0001, noise.unit() < chirpChance {
+                        chirpLevel = 1
+                        chirpPitch = 2_200 + 1_400 * Double(noise.unit())
+                        chirpDecay = Float(exp(-1 / ((0.08 + 0.25 * Double(noise.unit())) * fs)))
+                    }
+                    if chirpLevel > 0.0001 {
+                        chirpPhase += 2 * Double.pi * chirpPitch * (1 + 0.01 * sin(chirpPhase * 0.0013)) / fs
+                        if chirpPhase > 2 * Double.pi { chirpPhase -= 2 * Double.pi }
+                        let shape = chirpLevel * (1 - chirpLevel) * 4
+                        let c = Float(sin(chirpPhase)) * 0.006 * min(1, p.squeal) * shape
+                        nl += c; nr += c * 0.7
+                        chirpLevel *= chirpDecay
+                    }
                 }
                 if p.hum > 0 {
                     // A ground loop: the mains note and its first harmonics, quietly.

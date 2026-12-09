@@ -124,6 +124,12 @@ button (or **Flip** for CDs) and use **Show This Album As** to fix one album's m
   album plays the cassette slides out and its reels turn: the left pack empties and
   the right one fills through the whole album, each turning at tape speed over its radius.
 
+- **8-Track:** the endless-loop cartridge: a black shell with grip ribs, the album on its
+  label above a strip naming the four programs, and the open end with the tape, pressure
+  pad and pinch roller. Turned over (F), it shows which songs are on each program. While
+  it plays, a row of program lamps lights the one playing, and a **Program** button beside
+  Play jumps to the next. Tag an album's genre "8-Track" for Auto to pick it.
+
 **Settings › Analog Emulation** adds the sound, on the playing album only:
 
 | | Default | |
@@ -168,7 +174,12 @@ with it (a tape settles in a fraction of that). Distortion grows over the last p
 each side, the arm lifts with a tick when the record stops, and after the last track the
 stylus rides the locked run-out groove for a few turns. A cassette turns over to side B
 halfway through the album with an auto-reverse clunk, and its deck's capstan motor and
-mechanism can be heard faintly underneath. Click the record or cassette button in the
+mechanism can be heard faintly underneath. An 8-track splits the album into four programs of equal
+length, so a program change can cut a song in two: the foil splice ticks, the head jumps
+with a ka-chunk and the music drops out a moment. It hisses more and sounds duller than
+a cassette (3¾ ips on a quarter of the tape's width), the neighbouring program bleeds
+through faintly, the head wanders between tracks, and the pinch roller chirps now and
+then; each has its own slider. Click the record or cassette button in the
 player for the speed selector, pitch, intensity and condition presets.
 
 The noise, clicks, scratching and hiss all follow the volume control, at the same level
