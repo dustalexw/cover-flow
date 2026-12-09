@@ -10,6 +10,8 @@ struct RootView: View {
     @State private var dropTargeted = false
     @State private var preparedDetail: AlbumDetailPresentation?
     @State private var preparingAlbum: UUID?
+    @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
+    @State private var responsiveColors: CoverFlowThemeColors?
 
     private struct AlbumDetailPresentation: Identifiable {
         let id: UUID
@@ -22,9 +24,16 @@ struct RootView: View {
         return "\(album.artworkKey):\(album.title):\(album.artist):\(album.tintHex ?? ""):\(album.panelAppearance.key)"
     }
 
+    /// The Cover Flow theme applies to the carousel and the spines; Grid keeps the standard look.
+    private var themeColors: CoverFlowThemeColors? {
+        guard state.browseMode != .grid, !library.albums.isEmpty else { return nil }
+        return coverFlowTheme == .responsive ? responsiveColors : CoverFlowThemeColors.fixed(coverFlowTheme)
+    }
+
     var body: some View {
         let albums = library.visibleAlbums(sort: state.sortOrder, search: state.searchText)
         let browsed = library.album(state.browsedAlbumID)
+        let themeColors = self.themeColors
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 Group {
@@ -33,7 +42,10 @@ struct RootView: View {
                     } else if albums.isEmpty {
                         NoResultsView(query: state.searchText)
                     } else if state.browseMode == .coverFlow {
-                        CoverFlowView(albums: albums)
+                        CoverFlowView(albums: albums, themeColors: themeColors)
+                    } else if state.browseMode == .spines {
+                        // The toolbar is see-through, so keep scrolled spines from sliding under it.
+                        SpineShelfView(albums: albums, themeColors: themeColors).clipped()
                     } else {
                         // The toolbar is see-through, so keep scrolled albums from sliding under it.
                         GridView(albums: albums).clipped()
@@ -61,7 +73,21 @@ struct RootView: View {
             if !state.selection.ids.isEmpty { AlbumSelectionBar(albums: albums) }
             NowPlayingBar()
         }
-        .background(TintBackground(tintHex: (browsed ?? player.currentAlbum)?.tintHex))
+        .background {
+            if let themeColors {
+                CoverFlowThemeWall(theme: coverFlowTheme, colors: themeColors).ignoresSafeArea()
+            } else {
+                TintBackground(tintHex: (browsed ?? player.currentAlbum)?.tintHex)
+            }
+        }
+        .environment(\.themeAccent, themeColors?.themeAccent)
+        .task(id: "\(coverFlowTheme.rawValue)|\((browsed ?? player.currentAlbum)?.artworkKey ?? "none")") {
+            // Responsive follows the album in the centre of the carousel.
+            guard coverFlowTheme == .responsive, let album = browsed ?? player.currentAlbum else { return }
+            let palette = await library.artwork.albumDetailPalette(album)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.8)) { responsiveColors = CoverFlowThemeColors.responsive(palette) }
+        }
         .overlay {
             if preparingAlbum != nil && preparedDetail == nil {
                 HStack(spacing: 10) {
@@ -121,7 +147,8 @@ struct RootView: View {
         } message: {
             Text("Your imported audio files stay on disk. Generated demo audio belonging to these albums will be deleted.")
         }
-        .preferredColorScheme(state.colorScheme)
+        // A light theme (Paper, Rose, Minimal, a pale cover) needs dark toolbar text, and the reverse.
+        .preferredColorScheme(themeColors?.scheme ?? state.colorScheme)
     }
 
     private func subtitle(visible: Int) -> String {
@@ -137,9 +164,10 @@ struct RootView: View {
             Picker("Browse", selection: $state.browseMode) {
                 Image(systemName: "rectangle.stack").accessibilityLabel("Cover Flow").tag(BrowseMode.coverFlow)
                 Image(systemName: "square.grid.3x3").accessibilityLabel("Grid").tag(BrowseMode.grid)
+                Image(systemName: "books.vertical").accessibilityLabel("Spines").tag(BrowseMode.spines)
             }
             .pickerStyle(.segmented)
-            .help("Cover Flow (⌘1) or Grid (⌘2)")
+            .help("Cover Flow (⌘1), Grid (⌘2) or Spines (⌘6)")
         }
         ToolbarItem(placement: .principal) {
             if let p = library.importProgress {
@@ -168,6 +196,8 @@ struct RootView: View {
                     .frame(width: 210, height: 28)
 
                 MediaSelector()
+
+                if state.browseMode != .grid { CoverFlowThemeMenu() }
 
                 Button { AppEnvironment.shared.visualizer.show() } label: {
                     Image(systemName: "waveform.path")

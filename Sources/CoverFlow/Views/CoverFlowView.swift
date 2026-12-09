@@ -122,6 +122,9 @@ private enum CoverFlowLayout {
 
 struct CoverFlowView: View {
     let albums: [Album]
+    /// The carousel theme's colors (nil for Standard, and for Responsive until ready).
+    var themeColors: CoverFlowThemeColors? = nil
+    @AppStorage(CoverFlowTheme.defaultsKey) private var theme: CoverFlowTheme = .standard
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var state: AppState
@@ -183,6 +186,17 @@ struct CoverFlowView: View {
             toggleFlip(); return .handled
         }
         .onKeyPress(.space) { player.togglePlayPause(); return .handled }
+        .onKeyPress(characters: CharacterSet(charactersIn: "tT"), phases: .down) { event in
+            guard event.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
+            let all = CoverFlowTheme.allCases
+            let i = all.firstIndex(of: theme) ?? 0
+            theme = all[(i + (event.modifiers.contains(.shift) ? all.count - 1 : 1)) % all.count]
+            Announcer.announce("Cover Flow theme, \(theme.title)")
+            return .handled
+        }
+        .foregroundStyle(themeColors.map { AnyShapeStyle($0.foreground.color) } ?? AnyShapeStyle(HierarchicalShapeStyle.primary))
+        .environment(\.coverReflection, theme.reflection)
+        .environment(\.coversStandOnShelf, theme.hasShelf)
         .onAppear {
             flow.reduceMotion = reduceMotion
             flow.count = albums.count
@@ -221,6 +235,14 @@ struct CoverFlowView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: size * (1 + CoverFlowLayout.reflectionFraction) + CoverFlowLayout.reflectionSpacing)
+        .background(alignment: .top) {
+            // The shelf's top edge meets the bottom of the centred cover.
+            if let themeColors, theme.hasShelf {
+                CoverFlowThemeShelf(theme: theme, colors: themeColors, coverSize: size)
+                    .frame(height: size * 0.8, alignment: .top)
+                    .offset(y: size)
+            }
+        }
         .contentShape(Rectangle())
         .gesture(browseDrag(unit: unit))
         .background(ScrollWheelCatcher { flow.scroll($0, unit: unit) })
@@ -333,6 +355,7 @@ struct CoverFlowStage: View, Animatable {
     /// Vinyl and cassette look, and which media each album is shown as.
     var look = AnalogLook()
     let onTap: (Int) -> Void
+    @Environment(\.coversStandOnShelf) private var onShelf
 
     var animatableData: Double {
         get { position }
@@ -353,7 +376,7 @@ struct CoverFlowStage: View, Animatable {
                               emphasis: max(0, 1 - abs(d)), shade: min(abs(d), 1),
                               flipped: albums[i].id == flippedAlbumID, reduceMotion: reduceMotion, turnStyle: turnStyle,
                               look: look, media: look.media(for: albums[i]))
-                        .modifier(CoverTransform(d: d, size: coverSize, reduceMotion: reduceMotion))
+                        .modifier(CoverTransform(d: d, size: coverSize, reduceMotion: reduceMotion, onShelf: onShelf))
                         .zIndex(-abs(d))
                         .onTapGesture { onTap(i) }
                 }
@@ -386,12 +409,15 @@ struct CoverTransform: ViewModifier {
     let d: Double
     let size: CGFloat
     let reduceMotion: Bool
+    /// Shrink toward the cover's bottom edge (not the item's centre) so side covers stand on the shelf.
+    var onShelf = false
 
     func body(content: Content) -> some View {
         let geometry = CoverFlowGeometry(distance: d, size: size, reduceMotion: reduceMotion)
+        let itemHeight = size * (1 + CoverFlowLayout.reflectionFraction) + CoverFlowLayout.reflectionSpacing
         content
             .rotation3DEffect(.degrees(geometry.angle), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.42)
-            .scaleEffect(geometry.scale)
+            .scaleEffect(geometry.scale, anchor: onShelf ? UnitPoint(x: 0.5, y: size / itemHeight) : .center)
             .offset(x: geometry.offset)
             .opacity(geometry.opacity)
     }
@@ -413,6 +439,7 @@ struct CoverItem: View {
     /// CD, vinyl or cassette (never `.auto`).
     var media: PhysicalMedia = .cd
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.coverReflection) private var reflection
 
     /// Vinyl and cassettes come out on their own while their album plays in the centre;
     /// turning (F) toggles that, so it also puts a playing record back.
@@ -462,15 +489,21 @@ struct CoverItem: View {
                 }
             }
             .frame(width: size, height: size)
-            // Subtle reflection on the "shelf" (of whichever side is showing).
-            sleeve
-                .scaleEffect(x: 1, y: -1)
-                .frame(width: size, height: size * CoverFlowLayout.reflectionFraction, alignment: .top)
-                .clipped()
-                .opacity(1 - shade * 0.5)
-                .mask(LinearGradient(colors: [.black.opacity(scheme == .dark ? 0.22 : 0.16), .clear], startPoint: .top, endPoint: .bottom))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            // Subtle reflection on the "shelf" (of whichever side is showing); the theme
+            // can deepen it or, on a plain or wooden shelf, leave it out.
+            if reflection > 0 {
+                sleeve
+                    .scaleEffect(x: 1, y: -1)
+                    .frame(width: size, height: size * CoverFlowLayout.reflectionFraction, alignment: .top)
+                    .clipped()
+                    .opacity(1 - shade * 0.5)
+                    .mask(LinearGradient(colors: [.black.opacity((scheme == .dark ? 0.22 : 0.16) * reflection), .clear],
+                                         startPoint: .top, endPoint: .bottom))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else {
+                Color.clear.frame(width: size, height: size * CoverFlowLayout.reflectionFraction)
+            }
         }
         .frame(width: size)
     }
