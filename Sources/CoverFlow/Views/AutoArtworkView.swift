@@ -68,14 +68,19 @@ struct AutoArtworkView: View {
                     }
                 }
             }
+            #if os(macOS)
             .toggleStyle(.checkbox)
+            #endif
             HStack(spacing: 10) {
                 Button("All") { chosen = Set(AutoArtKind.allCases) }
                 Button("None") { chosen = [] }
             }
             .controlSize(.small)
             Divider()
-            Toggle("Replace art the albums already have", isOn: $replace).toggleStyle(.checkbox)
+            Toggle("Replace art the albums already have", isOn: $replace)
+            #if os(macOS)
+                .toggleStyle(.checkbox)
+            #endif
             Text(replace ? "Existing images of the ticked kinds are replaced by what’s found."
                          : "Only missing art is filled in; what the albums have is kept.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -100,7 +105,9 @@ struct AutoArtworkView: View {
             }
         }
         .padding(24)
+        #if os(macOS)
         .frame(width: 480)
+        #endif
         .onAppear {
             let defaults = UserDefaults.standard
             chosen = Set(AutoArtKind.allCases.filter { kind in

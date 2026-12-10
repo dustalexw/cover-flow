@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 
 // MARK: - Themes
 
@@ -175,10 +177,12 @@ extension EnvironmentValues {
     }
 }
 
+#if os(macOS)
 extension Palette {
     static func accent(_ s: ColorScheme, _ theme: ThemeAccent?) -> Color { theme?.accent ?? accent(s) }
     static func onAccent(_ s: ColorScheme, _ theme: ThemeAccent?) -> Color { theme?.onAccent ?? onAccent(s) }
 }
+#endif
 // MARK: - Backgrounds
 
 /// The wall behind the carousel; runs up under the see-through toolbar.

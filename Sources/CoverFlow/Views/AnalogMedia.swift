@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 
 // MARK: - Visual settings
 
@@ -1263,7 +1265,9 @@ struct AnalogEmulationSettings: View {
                 Picker("Tape Type Profile", selection: $tapeType) {
                     ForEach(TapeType.allCases) { Text($0.label).tag($0) }
                 }
+                #if os(macOS)
                 .pickerStyle(.radioGroup)
+                #endif
                 percentSlider("Wow & Flutter (Wear & Age)", value: $wowFlutter, reset: AnalogSettings.Default.wowFlutter)
                 percentSlider("Flutter (vs. Wow)", value: $flutter, reset: AnalogSettings.Default.flutter)
                 percentSlider("Saturation", value: $saturation, reset: AnalogSettings.Default.saturation)
@@ -1490,7 +1494,9 @@ struct AnalogQuickControls: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
+        #if os(macOS)
         .frame(width: 400)
+        #endif
     }
 }
 
