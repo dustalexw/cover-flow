@@ -52,7 +52,7 @@ phone layout. iPad uses the same expanded layout as the inner display.
 | Spines view | ✓ ⌘6 or the browse picker; pinch or the slider to resize |
 | Cover Flow themes | ✓ All twelve, including Responsive and the shelf themes (⋯ › Cover Flow Theme, or Settings) |
 | Vinyl, cassette and 8-track: covers, sound effects, turntable speed and pitch, scratching, tape scrubbing and winding, 8-track programs | ✓ ⋯ › Media, or per album from its menu. Scratching and scrubbing in Album View, where a drag doesn't scroll Cover Flow. Every effect in Settings › Analog Emulation |
-| Cover Lettering, artist and album logos | ✓ Settings › Cover Lettering; logos from Find Artwork Automatically, and Show Artist Name / Show Album Title in the album menu. Fonts are the ones installed on the phone, so matches can differ from the Mac's. No logo picker yet |
+| Cover Lettering, artist and album logos | ✓ Settings › Cover Lettering; logos from Find Artwork Automatically, and Show Artist Name / Show Album Title in the album menu. Fonts are the ones installed on the phone, so matches can differ from the Mac's |
 | Find Artwork Automatically | ✓ Album menu, or Find Artwork… for a selection |
 | Save edits to the audio files | ✓ Settings › Editing, with the iOS TagLib build; only the app's imported copies |
 | Album track panel | ✓ Opens over Cover Flow |
@@ -86,7 +86,6 @@ Not available on iPhone, and why:
 - **Crop Spine and the logo pickers.** Spines and logos come from Find Artwork Online
   and Find Artwork Automatically; cropping a spine scan or choosing among logos by
   hand is Mac-only for now.
-- **CD player effects** (#39) aren't in the Mac app yet either.
 - **Keep media organized.** Not needed: the app always keeps its own copies.
 
 ## Keyboard
