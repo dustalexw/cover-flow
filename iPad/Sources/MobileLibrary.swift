@@ -209,6 +209,7 @@ struct MobileLibraryFile: Codable {
   }
   func updateAlbum(_ id: UUID, title: String, artist: String, year: String, genre: String) {
     guard let index = albums.firstIndex(where: { $0.id == id }) else { return }
+    let before = albums[index]
     albums[index].title = title.nonEmpty ?? albums[index].title
     albums[index].artist = artist.nonEmpty ?? albums[index].artist
     albums[index].year = Int(year)
@@ -220,9 +221,24 @@ struct MobileLibraryFile: Codable {
     }
     saveNow()
     onMetadataChanged?()
+    // Settings › Editing: also into the imported copies' tags, as on the Mac. Album-wide
+    // details only when changed, so tracks keep their own years and genres otherwise.
+    let after = albums[index]
+    var fields: [String: String] = [:]
+    func put(_ key: String, _ new: String?, _ old: String?) {
+      guard new != old else { return }
+      let value = (new ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if value.isEmpty { if !(old ?? "").isEmpty { fields[key] = "" } }
+      else if !["Unknown Artist", "Unknown Album"].contains(value) { fields[key] = value }
+    }
+    put("ALBUM", after.title, before.title)
+    put("ALBUMARTIST", after.artist, before.artist)
+    put("DATE", after.year.map(String.init), before.year.map(String.init))
+    put("GENRE", after.genre, before.genre)
+    MobileArtworkTagging.shared?.writeEdits(tracks(of: after).map { ($0, fields) })
   }
   func updateTrack(_ id: UUID, title: String, artist: String, number: Int?) {
-    guard tracks[id] != nil else { return }
+    guard let before = tracks[id] else { return }
     tracks[id]?.title = title.nonEmpty ?? tracks[id]!.title
     tracks[id]?.artist = artist.nonEmpty ?? tracks[id]!.artist
     tracks[id]?.trackNumber = number.flatMap { $0 > 0 ? $0 : nil }
@@ -233,6 +249,13 @@ struct MobileLibraryFile: Codable {
     }
     saveNow()
     onMetadataChanged?()
+    if let after = tracks[id] {
+      var fields: [String: String] = [:]
+      if after.title != before.title { fields["TITLE"] = after.title }
+      if after.artist != before.artist, after.artist != "Unknown Artist" { fields["ARTIST"] = after.artist }
+      if after.trackNumber != before.trackNumber { fields["TRACKNUMBER"] = after.trackNumber.map(String.init) ?? "" }
+      MobileArtworkTagging.shared?.writeEdits([(after, fields)])
+    }
   }
   func updateAppearance(_ id: UUID, appearance: AlbumAppearance) {
     guard let index = albums.firstIndex(where: { $0.id == id }) else { return }

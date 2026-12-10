@@ -34,6 +34,30 @@ enum ArtworkError: LocalizedError {
       : "The cover will be saved to this device’s collection."
   }
 
+  /// Settings › Editing › Save album and track edits to the audio files.
+  static let writeEditsDefaultsKey = "tags.writeEditsToFiles"
+
+  /// Writes edited album and track details into the imported copies' tags when the
+  /// setting is on (TagLib builds only). Values a file already has are left alone.
+  func writeEdits(_ changes: [(track: Track, fields: [String: String])]) {
+    #if canImport(CArtworkTags)
+      guard UserDefaults.standard.bool(forKey: Self.writeEditsDefaultsKey) else { return }
+      let owned = AppPaths.root.standardizedFileURL.path
+      let work = changes.filter {
+        !$0.fields.isEmpty && !$0.track.isDemo && $0.track.fileURL.standardizedFileURL.path.hasPrefix(owned)
+          && ArtworkTagWriter.supportedExtensions.contains($0.track.fileURL.pathExtension.lowercased())
+      }.map { (url: $0.track.fileURL, fields: $0.fields) }
+      guard !work.isEmpty else { return }
+      Task { [weak self] in
+        let report = await ArtworkTagWriter.shared.writeTags(work)
+        guard let self else { return }
+        self.library.notice =
+          report.failures.isEmpty
+          ? report.summary : report.summary + "\n\n" + report.failures.prefix(8).joined(separator: "\n")
+      }
+    #endif
+  }
+
   func embed(_ data: Data, album id: UUID) {
     #if canImport(CArtworkTags)
       guard let album = library.album(id), !album.isDemo else { return }

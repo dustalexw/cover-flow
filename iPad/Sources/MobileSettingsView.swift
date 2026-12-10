@@ -14,6 +14,7 @@ struct MobileSettingsView: View {
   @AppStorage(AnalogSettings.Key.media) private var media: PhysicalMedia = .cd
   @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
   @AppStorage(CoverLetteringMatcher.defaultsKey) private var coverLettering = false
+  @AppStorage(MobileArtworkTagging.writeEditsDefaultsKey) private var writeEdits = false
   @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
   var body: some View {
     Form {
@@ -89,6 +90,17 @@ struct MobileSettingsView: View {
         }
         if let error { Text(error).font(.footnote).foregroundStyle(.red) }
       }.disabled(scrobbler.busy)
+      if MobileArtworkTagging.available {
+        Section {
+          Toggle("Save album and track edits to the audio files", isOn: $writeEdits)
+        } header: {
+          Text("Editing")
+        } footer: {
+          Text(
+            "Edits are written into the tags of the app’s imported copies too: title, artist, album, album artist, year, genre and track number. Album-wide fields are written only when you change them. Files in Files, iCloud Drive or on drives are never changed."
+          )
+        }
+      }
       Section("Collection") {
         LabeledContent("Albums", value: String(library.albums.count))
         LabeledContent("Tracks", value: String(library.tracks.count))
