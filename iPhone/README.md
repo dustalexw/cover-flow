@@ -49,9 +49,15 @@ phone layout. iPad uses the same expanded layout as the inner display.
 | Mac feature | iPhone / iPhone Duo |
 | --- | --- |
 | Cover Flow, Grid, search, sort, multi-album selection | ✓ Touch, plus ← → Home End Page Up/Down and Return with a keyboard |
+| Spines view | ✓ ⌘6 or the browse picker; pinch or the slider to resize |
+| Cover Flow themes | ✓ All twelve, including Responsive and the shelf themes (⋯ › Cover Flow Theme, or Settings) |
+| Vinyl, cassette and 8-track: covers, sound effects, turntable speed and pitch, scratching, tape scrubbing and winding, 8-track programs | ✓ ⋯ › Media, or per album from its menu. Scratching and scrubbing in Album View, where a drag doesn't scroll Cover Flow. Every effect in Settings › Analog Emulation |
+| Cover Lettering, artist and album logos | ✓ Settings › Cover Lettering; logos from Find Artwork Automatically, and Show Artist Name / Show Album Title in the album menu. Fonts are the ones installed on the phone, so matches can differ from the Mac's. No logo picker yet |
+| Find Artwork Automatically | ✓ Album menu, or Find Artwork… for a selection |
+| Save edits to the audio files | ✓ Settings › Editing, with the iOS TagLib build; only the app's imported copies |
 | Album track panel | ✓ Opens over Cover Flow |
 | Album View: Compact, Large, Immersive | ✓ Player bar, Album View sheet, and full-screen Immersive with auto-hiding controls, F for artwork focus and Escape to close |
-| Immersive artwork scenes | ✓ Same scene generator as the Mac, around the cover's actual position; regenerated per layout and pose |
+| Immersive artwork scenes | ✓ The Mac's seamless Extend scene, around the cover's actual position; regenerated per layout and pose, Retry Scene for a fresh one |
 | Gapless playback, queue, shuffle, repeat | ✓ |
 | Formats: Opus, Vorbis, Speex, Monkey's Audio, WavPack, WMA, DSD, Musepack, TTA, TAK, Shorten, DTS, Wave64, Matroska/WebM | ✓ With the iOS FFmpeg build (`build-ios-native.sh`); Opus and the system formats otherwise |
 | Replace Artwork embeds the cover in audio files | ✓ With the iOS TagLib build, in the app's imported copies only (never in Files/iCloud originals) |
@@ -74,9 +80,13 @@ Not available on iPhone, and why:
   chunk at a time), so a song takes a few minutes; keep the app open meanwhile.
 - **MilkDrop / projectM presets.** projectM targets desktop OpenGL; the four native
   Metal styles are available instead.
-- **Stable Diffusion scene refinement** (Extend/Subtle/Ornate). The 1.6 GB Mac
-  model isn't suited to a phone; immersive scenes use the same non-AI generator the
-  Mac uses before refinement.
+- **Stable Diffusion refinement and FLUX.2 painting of scenes** (Extend/Subtle/Ornate).
+  The Mac's 1.6 GB and 4.5 GB models aren't suited to a phone; immersive scenes use
+  the same non-AI generator the Mac uses before refinement.
+- **Crop Spine and the logo pickers.** Spines and logos come from Find Artwork Online
+  and Find Artwork Automatically; cropping a spine scan or choosing among logos by
+  hand is Mac-only for now.
+- **CD player effects** (#39) aren't in the Mac app yet either.
 - **Keep media organized.** Not needed: the app always keeps its own copies.
 
 ## Keyboard
@@ -89,7 +99,7 @@ Not available on iPhone, and why:
 | ⌥⌘→ / ⌥⌘← | Skip ±10 s |
 | ⌘↑ / ⌘↓ / ⌥⌘↓ | Volume up / down / mute |
 | ⌃⌘S / ⌃⌘R | Shuffle / repeat |
-| ⌘1 / ⌘2 | Cover Flow / Grid |
+| ⌘1 / ⌘2 / ⌘6 | Cover Flow / Grid / Spines |
 | ⌘3 / ⌘4 / ⌘5 | Visualizer / Lyrics / Karaoke |
 | ⌘U / ⌘L / ⌘F / ⌘, | Up Next / show playing album / search / Settings |
 | ⇧⌘A; ⌥⌘1/2/3 | Album View; Compact / Large / Immersive |

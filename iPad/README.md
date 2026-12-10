@@ -33,15 +33,17 @@ narrow iPad windows use the compact interface.
 
 | Feature | iPad version |
 | --- | --- |
-| Cover Flow | Touch carousel, 3D covers and reflections, reduced-motion support |
-| Collection | Adaptive grid, search across albums/artists/tracks, sorting, multi-album selection |
+| Cover Flow | Touch carousel, 3D covers and reflections, reduced-motion support; the Mac's themes (Standard, Responsive, six colour themes, and the Sleek, Minimal and Realistic shelves) under ⋯ › Cover Flow Theme or Settings |
+| Collection | Cover Flow, Grid and Spines (⌘6: every album a spine on a shelf, pinch or slider to resize, scanned spines from Find Artwork Online); search across albums/artists/tracks, sorting, multi-album selection |
+| Vinyl, cassette and 8-track | ⋯ › Media shows every album as CD, vinyl, cassette, 8-track or Auto (from its genre tag or decade); touch and hold an album to choose its own. Record jackets, cassettes and cartridges come out while their album plays; in Album View drag the record to scratch it or the tape to scrub it. The Mac's analog sound effects with every adjustment (Settings › Analog Emulation), and a quick-controls button beside the volume |
+| Cover Lettering and logos | Titles and artists in the font matched to each cover's lettering (Settings); artist and album logos from Find Artwork Automatically, shown in place of the names |
 | Music import | Files, iCloud Drive and attached drives; recursive folder import, duplicate detection, format/error reporting |
 | Local library | Owned audio copies, original filenames and matching LRC sidecars; persistent library and playback queue; individual-track removal from the touch-and-hold menu |
 | Playback | Shared gapless engine, queue ordering, shuffle, repeat, seek, volume, mute and upcoming-track editing |
 | System audio | Background audio capability, lock-screen/Control Center commands, AirPlay routing and interruption/headphone handling |
 | Album View | Compact player bar, Large sheet and full-screen Immersive with generated artwork scenes; artwork focus; long titles wrap or scroll in the compact bar |
-| Artwork | Embedded/folder covers, photo-picker replacement, MusicBrainz/Cover Art Archive search and download, removal and bounded thumbnail cache; with the iOS TagLib build, replaced covers are embedded in the imported audio files |
-| Album customization | Title/artist/year/genre and track edits in the library; calm artwork scenes, background color, strength and variations |
+| Artwork | Embedded/folder covers, photo-picker replacement, Find Artwork Online with front, back, spine, disc and booklet tabs and vinyl, cassette and 8-track editions (Cover Art Archive, TheAudioDB, fanart.tv, Discogs with a token), Find Artwork Automatically for one album or a selection, removal and bounded thumbnail cache; with the iOS TagLib build, replaced covers are embedded in the imported audio files |
+| Album customization | Title/artist/year/genre and track edits in the library, and with the iOS TagLib build also in the imported copies' tags (Settings › Editing); calm artwork scenes, background color, strength and variations; Immersive uses the Mac's seamless Extend scenes, with Retry Scene |
 | Lyrics | UTF-8/UTF-16 LRC and plain text imports; LRCLIB search, preview and download; offsets, translations, line seeking, follow and reload |
 | Karaoke | Native MDX ONNX processing, including Inst_HQ_5; Core ML GPU preference and CPU fallback; saved model selector |
 | Karaoke controls | Original/Karaoke/Vocals Only, automatic preparation, progress, cancellation, per-model saved stems, instrumental/vocal export |
