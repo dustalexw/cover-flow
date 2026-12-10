@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 
 /// iTunes-style album colors: the cover's left edge meets the track panel,

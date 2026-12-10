@@ -43,6 +43,28 @@ extension Color {
   init(nsColor: UIColor) { self.init(uiColor: nsColor) }
 }
 
+/// AppKit colour spaces; UIKit colours are already extended sRGB.
+struct NSColorSpace {
+  static let sRGB = NSColorSpace()
+  static let deviceRGB = NSColorSpace()
+}
+
+extension UIColor {
+  convenience init(srgbRed red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+    self.init(red: red, green: green, blue: blue, alpha: alpha)
+  }
+  func usingColorSpace(_ space: NSColorSpace) -> UIColor? { self }
+  private var rgba: (CGFloat, CGFloat, CGFloat, CGFloat) {
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    getRed(&r, green: &g, blue: &b, alpha: &a)
+    return (r, g, b, a)
+  }
+  var redComponent: CGFloat { rgba.0 }
+  var greenComponent: CGFloat { rgba.1 }
+  var blueComponent: CGFloat { rgba.2 }
+  var alphaComponent: CGFloat { rgba.3 }
+}
+
 /// The Mac's grab cursors. Touch has no pointer to change, so these do nothing; with
 /// a trackpad iPadOS shows its own pointer.
 struct NSCursor {

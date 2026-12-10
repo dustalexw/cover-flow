@@ -37,6 +37,7 @@ struct MobileCollectionView: View {
   @EnvironmentObject private var player: PlayerEngine
   @EnvironmentObject private var app: MobileEnvironment
   @Environment(\.foldGeometry) private var fold
+  @Environment(\.colorScheme) private var colorScheme
   @State private var search = ""
   @AppStorage("mobile.browse") private var browse = "coverFlow"
   @AppStorage("mobile.sort") private var sortValue = "artist"
@@ -44,6 +45,13 @@ struct MobileCollectionView: View {
   @State private var selecting = false
   @State private var selection = Set<UUID>()
   @State private var removeSelected = false
+  @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
+  @State private var responsiveColors: CoverFlowThemeColors?
+  /// The Cover Flow theme dresses the carousel; Grid keeps the standard look, as on the Mac.
+  private var themeColors: CoverFlowThemeColors? {
+    guard browse == "coverFlow" else { return nil }
+    return coverFlowTheme == .responsive ? responsiveColors : CoverFlowThemeColors.fixed(coverFlowTheme)
+  }
   private var albums: [Album] {
     library.visibleAlbums(sort: SortOrder(rawValue: sortValue) ?? .artist, search: search)
   }
@@ -68,7 +76,10 @@ struct MobileCollectionView: View {
       } else {
         if selecting { selectionBar }
         if browse == "coverFlow" {
-          MobileCoverFlow(albums: albums, selected: inlineAlbums ? app.albumPanel : nil, onOpen: open) {
+          MobileCoverFlow(
+            albums: albums, selected: inlineAlbums ? app.albumPanel : nil, themeColors: themeColors,
+            onOpen: open
+          ) {
             album in albumMenu(album)
           }
         } else {
@@ -114,6 +125,27 @@ struct MobileCollectionView: View {
         }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.vertical, 10)
       }
     }
+    .background {
+      if let themeColors {
+        CoverFlowThemeWall(theme: coverFlowTheme, colors: themeColors).ignoresSafeArea()
+      }
+    }
+    // A light theme (Paper, Rose, Minimal, a pale cover) needs dark text, and the reverse.
+    .environment(\.colorScheme, themeColors?.scheme ?? colorScheme)
+    .toolbarColorScheme(themeColors?.scheme, for: .navigationBar)
+    .tint(themeColors?.accent.color)
+    .task(id: "\(coverFlowTheme.rawValue)|\(browse)|\(focusedAlbum)") {
+      // Responsive follows the album in the centre of the carousel.
+      guard coverFlowTheme == .responsive, browse == "coverFlow",
+        let album = library.album(UUID(uuidString: focusedAlbum)) ?? albums.first
+      else { return }
+      let image = await library.artwork.thumbnail(album, pixels: 256)?.cgImage
+      let palette = await Task.detached(priority: .utility) {
+        image.flatMap { AlbumDetailPalette.extract(from: $0) }
+      }.value ?? AlbumDetailPalette.fallback(album)
+      guard !Task.isCancelled else { return }
+      withAnimation(.easeInOut(duration: 0.8)) { responsiveColors = CoverFlowThemeColors.responsive(palette) }
+    }
     .searchable(
       text: $search, isPresented: $app.searchPresented, prompt: "Albums, artists, and tracks")
     .toolbar {
@@ -127,6 +159,11 @@ struct MobileCollectionView: View {
             ForEach(SortOrder.allCases) { Text($0.label).tag($0.rawValue) }
           }
           MobileMediaMenu()
+          if browse == "coverFlow" {
+            Menu("Cover Flow Theme", systemImage: "paintpalette") {
+              CoverFlowThemePicker(theme: $coverFlowTheme)
+            }
+          }
           Button(selecting ? "Done Selecting" : "Select Albums") {
             selecting.toggle()
             if selecting { browse = "grid" } else { selection = [] }
@@ -207,6 +244,8 @@ struct MobileCoverFlow<MenuContent: View>: View {
   let albums: [Album]
   /// The album shown in the side panel, outlined so the panel's subject is clear.
   var selected: UUID? = nil
+  /// The Cover Flow theme's colors (nil for Standard, and for Responsive until ready).
+  var themeColors: CoverFlowThemeColors? = nil
   let onOpen: (Album) -> Void
   @ViewBuilder var menuContent: (Album) -> MenuContent
   @State private var focused: UUID?
@@ -215,6 +254,7 @@ struct MobileCoverFlow<MenuContent: View>: View {
   /// The centred album's record or cassette taken out by hand.
   @State private var pulled: UUID?
   @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
+  @AppStorage(CoverFlowTheme.defaultsKey) private var theme: CoverFlowTheme = .standard
   @AppStorage("mobile.focusedAlbum") private var savedFocused = ""
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.hingeDegrees) private var hinge
@@ -287,10 +327,11 @@ struct MobileCoverFlow<MenuContent: View>: View {
                         .frame(width: size, height: 60, alignment: .top).clipped()
                         .mask(
                           LinearGradient(
-                            colors: [.white.opacity(0.18), .clear], startPoint: .top,
+                            colors: [.white.opacity(0.18 * theme.reflection), .clear], startPoint: .top,
                             endPoint: .bottom)
                         )
                         .offset(y: 68).accessibilityHidden(true).allowsHitTesting(false)
+                        .opacity(theme.reflection > 0 ? 1 : 0)
                     }
                   }.buttonStyle(.plain)
                   VStack(spacing: 4) {
@@ -357,6 +398,15 @@ struct MobileCoverFlow<MenuContent: View>: View {
           }.scrollTargetLayout()
             .padding(.horizontal, max(0, (container.size.width - size) / 2))
             .padding(.vertical, 6).frame(minHeight: layout.stageHeight)
+        }
+        .background(alignment: .top) {
+          // Collection themes stand the covers on a shelf meeting their bottom edge.
+          if let themeColors, theme.hasShelf {
+            let card = size + 142
+            CoverFlowThemeShelf(theme: theme, colors: themeColors, coverSize: size)
+              .frame(width: container.size.width, height: size * 0.8, alignment: .top)
+              .offset(y: max(0, (CGFloat(layout.stageHeight) - card) / 2) + 6 + size)
+          }
         }
         .scrollTargetBehavior(MobileCoverSnapping(step: size + 24, count: albums.count))
         .scrollPosition(id: $focused, anchor: .center).coordinateSpace(name: "covers")

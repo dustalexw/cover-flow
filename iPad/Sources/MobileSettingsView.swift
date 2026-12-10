@@ -12,13 +12,19 @@ struct MobileSettingsView: View {
   @AppStorage(ExtraArtSettings.fanartKeyDefaultsKey) private var fanartKey = ""
   @AppStorage(ExtraArtSettings.discogsTokenDefaultsKey) private var discogsToken = ""
   @AppStorage(AnalogSettings.Key.media) private var media: PhysicalMedia = .cd
+  @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
   @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
   var body: some View {
     Form {
-      Section("Appearance") {
+      Section {
         Picker("Theme", selection: $theme) {
           ForEach(AppTheme.allCases) { Text($0.label).tag($0.rawValue) }
         }
+        CoverFlowThemePicker(theme: $coverFlowTheme)
+      } header: {
+        Text("Appearance")
+      } footer: {
+        Text(coverFlowTheme.summary + " Applies in Cover Flow; also in the collection’s ⋯ menu.")
       }
       Section {
         ColorThemePicker(columns: 5).padding(.vertical, 6)
