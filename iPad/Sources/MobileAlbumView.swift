@@ -18,6 +18,8 @@ struct MobileAlbumView: View {
   @State private var editing = false
   @State private var downloadArtwork = false
   @State private var downloadKind: ArtworkKind = .front
+  /// The edition Find Artwork Online opens on: the album's own (CD), vinyl, cassette or 8-track.
+  @State private var downloadFormat: PhysicalMedia = .cd
   /// Which kind of picture "Choose Artwork from Files" is picking.
   @State private var choosingExtra: (kind: AlbumImageKind, disc: Int?)?
   @State private var choosingFiles = false
@@ -146,6 +148,7 @@ struct MobileAlbumView: View {
               switch kind {
               case .front: file = album.artworkFile
               case .back: file = album.backImage?.file
+              case .spine: file = album.spineImage(for: .cd)?.file
               case .disc: file = album.discImages.first { ($0.disc ?? 1) == (disc ?? 1) }?.file
               case .booklet: file = album.bookletPages.first { ($0.disc ?? 1) == (disc ?? 1) }?.file
               }
@@ -160,7 +163,24 @@ struct MobileAlbumView: View {
               guard library.album(albumID) != nil else { throw MusicLookupError.itemRemoved }
               await library.replaceExtraImages(albumID, with: images)
             },
-            onRemoveExtras: { items in library.removeExtraImages(albumID, only: items) })
+            onRemoveExtras: { items in library.removeExtraImages(albumID, only: items) },
+            initialFormat: downloadFormat,
+            onUseEdition: { format, images, removals in
+              guard library.album(albumID) != nil else { throw MusicLookupError.itemRemoved }
+              if !removals.isEmpty { library.removeFormatImages(albumID, format: format, kinds: Set(removals)) }
+              if !images.isEmpty {
+                _ = await library.replaceFormatImages(albumID, format: format, with: images.map { ($0.kind, $0.data) })
+              }
+            },
+            currentEditionImage: { format, kind in
+              library.album(albumID)?.formatImage(format, kind).map { library.artwork.fileURL($0.file) }
+            },
+            onUseSpine: { format, data in
+              try await library.replaceSpineImage(albumID, format: format, with: data)
+            },
+            currentSpineImage: { format in
+              library.album(albumID)?.spineImage(for: format).map { library.artwork.fileURL($0.file) }
+            })
         }
         .fileImporter(
           isPresented: $choosingFiles, allowedContentTypes: [.image],
@@ -234,13 +254,24 @@ struct MobileAlbumView: View {
       }
       Button("Edit Album", systemImage: "pencil") { editing = true }
       Button("Colors & Scene", systemImage: "paintpalette") { appearance = true }
+      Menu("Show This Album As", systemImage: AnalogSettings.load().media(for: album).symbol) {
+        AlbumMediaPicker(albumID: album.id)
+      }
       Button("Find Artwork Online…", systemImage: "photo.badge.magnifyingglass") {
+        // Opens on the edition the album is shown as; CD, vinyl and cassette are tabs.
+        downloadFormat = AnalogSettings.load().media(for: album)
         downloadKind = .front
         downloadArtwork = true
       }
       if !album.isDemo {
         Button("Find Back Cover & Disc Art Online…", systemImage: "opticaldisc") {
+          downloadFormat = .cd
           downloadKind = album.backImage == nil ? .back : .disc
+          downloadArtwork = true
+        }
+        Button("Find Spine Online…", systemImage: "books.vertical") {
+          downloadFormat = AnalogSettings.load().media(for: album)
+          downloadKind = .spine
           downloadArtwork = true
         }
         Button("Fill In Missing Back & Disc Art", systemImage: "wand.and.stars") {

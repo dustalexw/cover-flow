@@ -10,6 +10,8 @@ struct MobileSettingsView: View {
   @State private var confirmDisconnect = false
   @State private var showLyricsLibrary = false
   @AppStorage(ExtraArtSettings.fanartKeyDefaultsKey) private var fanartKey = ""
+  @AppStorage(ExtraArtSettings.discogsTokenDefaultsKey) private var discogsToken = ""
+  @AppStorage(AnalogSettings.Key.media) private var media: PhysicalMedia = .cd
   @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
   var body: some View {
     Form {
@@ -24,6 +26,20 @@ struct MobileSettingsView: View {
         Text("Colors")
       } footer: {
         Text("Brass is Cover Flow’s original. The others come from the game colours on sipassgames.com.")
+      }
+      Section {
+        Picker("Show albums as", selection: $media) {
+          ForEach(PhysicalMedia.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
+        }
+        NavigationLink("Analog Emulation") {
+          Form { AnalogEmulationSettings() }.navigationTitle("Analog Emulation")
+        }
+      } header: {
+        Text("Vinyl, Cassette & 8-Track")
+      } footer: {
+        Text(
+          "Auto picks from an album’s genre tag, otherwise its decade: before 1980 vinyl, the 1980s cassette, later CD. Touch and hold an album to choose its media yourself. Records and tapes sound the part, with every effect adjustable under Analog Emulation."
+        )
       }
       Section("Last.fm") {
         if scrobbler.connected {
@@ -82,6 +98,11 @@ struct MobileSettingsView: View {
           .textInputAutocapitalization(.never).autocorrectionDisabled()
         Text("A free personal key from fanart.tv adds its large collection of disc art.")
           .font(.footnote).foregroundStyle(.secondary)
+        SecureField("Discogs personal access token (optional)", text: $discogsToken)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+        Text(
+          "A free token (discogs.com › Settings › Developers › Generate new token) adds Discogs to Find Artwork Online: photos of releases catalogued as vinyl, cassette or CD. This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC."
+        ).font(.footnote).foregroundStyle(.secondary)
         Button("Find Missing Back Covers & Disc Art") {
           library.findExtraArt(library.albums.filter { library.needsExtraArt($0) }.map(\.id))
         }.disabled(library.extraArtProgress != nil || library.importing || library.albums.allSatisfy(\.isDemo))

@@ -344,7 +344,7 @@ extension ArtworkStore {
 
   /// Writes a back cover, disc or booklet image as "<album>_<kind><n>-<uuid>.ext",
   /// the same names the Mac uses. Safe off the main thread.
-  func saveExtra(data: Data, albumID: UUID, kind: AlbumImageKind, disc: Int? = nil) throws -> AlbumImage {
+  func saveExtra(data: Data, albumID: UUID, kind: AlbumImageKind, disc: Int? = nil, format: PhysicalMedia? = nil) throws -> AlbumImage {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
       let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
     else { throw CocoaError(.fileReadCorruptFile) }
@@ -354,11 +354,15 @@ extension ArtworkStore {
     guard width > 0, height > 0 else { throw CocoaError(.fileReadCorruptFile) }
     let type = (CGImageSourceGetType(source) as String?).flatMap { UTType($0) }
     let ext = type?.preferredFilenameExtension ?? "img"
-    let label = kind == .back ? "back" : kind == .disc ? "disc\(disc ?? 1)" : "booklet\(disc ?? 1)"
-    let name = "\(albumID.uuidString)_\(label)-\(UUID().uuidString).\(ext)"
+    let label = kind == .back ? "back" : kind == .disc ? "disc\(disc ?? 1)" : kind == .front ? "front"
+      : kind == .spine ? "spine" : kind == .logo ? "logo" : "booklet\(disc ?? 1)"
+    let prefix = format.map { "\($0.rawValue)-" } ?? ""
+    let name = "\(albumID.uuidString)_\(prefix)\(label)-\(UUID().uuidString).\(ext)"
     try FileManager.default.createDirectory(at: AppPaths.artwork, withIntermediateDirectories: true)
     try data.write(to: fileURL(name), options: .atomic)
-    return AlbumImage(kind: kind, file: name, disc: kind == .back ? nil : (disc ?? 1), pixelWidth: width, pixelHeight: height)
+    let single = kind == .back || kind == .front || kind == .spine || kind == .logo
+    return AlbumImage(
+      kind: kind, file: name, disc: single ? nil : (disc ?? 1), pixelWidth: width, pixelHeight: height, format: format)
   }
 
   func removeExtras(_ images: [AlbumImage]) {
@@ -478,6 +482,61 @@ extension LibraryStore {
     artwork.removeExtras(gone)
     let rest = images.filter { image in !gone.contains { $0.file == image.file } }
     albums[index].extraImages = rest.isEmpty ? nil : rest
+    saveNow()
+  }
+
+  /// Saves an edition's (vinyl, cassette, 8-track or CD) front, back or medium art,
+  /// replacing the ones it had of the same kinds, as the Mac does.
+  @discardableResult
+  func replaceFormatImages(_ id: UUID, format: PhysicalMedia, with items: [(kind: AlbumImageKind, data: Data)]) async -> Int {
+    guard album(id) != nil, !items.isEmpty else { return 0 }
+    let store = artwork
+    let payload = items.map { ($0.kind, $0.data) }
+    let saved = await Task.detached(priority: .userInitiated) { () -> [AlbumImage] in
+      payload.compactMap { try? store.saveExtra(data: $0.1, albumID: id, kind: $0.0, format: format) }
+    }.value
+    guard let i = albums.firstIndex(where: { $0.id == id }) else {
+      store.removeExtras(saved)
+      return 0
+    }
+    let kinds = Set(saved.map(\.kind))
+    let old = (albums[i].formatImages ?? []).filter { $0.format == format && kinds.contains($0.kind) }
+    albums[i].formatImages = (albums[i].formatImages ?? []).filter { !($0.format == format && kinds.contains($0.kind)) } + saved
+    store.removeExtras(old)
+    saveNow()
+    return saved.count
+  }
+
+  /// Removes an edition's art (all editions with a nil format).
+  func removeFormatImages(_ id: UUID, format: PhysicalMedia?, kinds: Set<AlbumImageKind>? = nil) {
+    guard let i = albums.firstIndex(where: { $0.id == id }), let images = albums[i].formatImages else { return }
+    let gone = images.filter { (format == nil || $0.format == format) && (kinds == nil || kinds!.contains($0.kind)) }
+    guard !gone.isEmpty else { return }
+    artwork.removeExtras(gone)
+    let rest = images.filter { image in !gone.contains { $0.file == image.file } }
+    albums[i].formatImages = rest.isEmpty ? nil : rest
+    saveNow()
+  }
+
+  /// Saves a spine scan for the album (format `.cd`) or one of its editions, replacing
+  /// the one it had; nil data removes it.
+  func replaceSpineImage(_ id: UUID, format: PhysicalMedia, with data: Data?) async throws {
+    guard album(id) != nil else { throw MusicLookupError.itemRemoved }
+    let store = artwork
+    var saved: AlbumImage?
+    if let data {
+      saved = try await Task.detached(priority: .userInitiated) {
+        try store.saveExtra(data: data, albumID: id, kind: .spine, format: format)
+      }.value
+    }
+    guard let i = albums.firstIndex(where: { $0.id == id }) else {
+      if let saved { store.removeExtras([saved]) }
+      return
+    }
+    let old = (albums[i].spineImages ?? []).filter { $0.format == format }
+    let rest = (albums[i].spineImages ?? []).filter { $0.format != format } + (saved.map { [$0] } ?? [])
+    albums[i].spineImages = rest.isEmpty ? nil : rest
+    store.removeExtras(old)
     saveNow()
   }
 

@@ -97,7 +97,22 @@ struct MobileAlbumViewContent: View {
   }
   @ViewBuilder private var art: some View {
     if let album = library.album(player.currentAlbumID) {
-      MobileArtwork(album: album, pixels: 1800).shadow(radius: 24)
+      AnalogLookReader { look in
+        let media = look.media(for: album)
+        if media == .cd {
+          MobileArtwork(album: album, pixels: 1800).shadow(radius: 24)
+        } else {
+          // The record or cassette comes out to the right: leave it room in the square.
+          GeometryReader { box in
+            let side = min(box.size.width, box.size.height)
+            MobileMediaArtwork(
+              album: album, size: media == .eightTrack ? side : side * 0.64, media: media, look: look
+            )
+            .frame(width: box.size.width, height: box.size.height)
+          }
+          .aspectRatio(1, contentMode: .fit)
+        }
+      }
     } else {
       Image(systemName: "opticaldisc").font(.system(size: 160)).foregroundStyle(.secondary).frame(
         height: 300)

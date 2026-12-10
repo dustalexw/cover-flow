@@ -126,13 +126,14 @@ struct MobileCollectionView: View {
           Picker("Sort albums", selection: $sortValue) {
             ForEach(SortOrder.allCases) { Text($0.label).tag($0.rawValue) }
           }
+          MobileMediaMenu()
           Button(selecting ? "Done Selecting" : "Select Albums") {
             selecting.toggle()
             if selecting { browse = "grid" } else { selection = [] }
           }
         } label: {
           Image(systemName: "line.3.horizontal.decrease")
-        }.accessibilityLabel("Sort and select albums")
+        }.accessibilityLabel("Sort, media and select albums")
       }
     }
     .sheet(
@@ -211,6 +212,8 @@ struct MobileCoverFlow<MenuContent: View>: View {
   @State private var focused: UUID?
   /// The centred album turned over to show its back, discs or open jewel case.
   @State private var flipped: UUID?
+  /// The centred album's record or cassette taken out by hand.
+  @State private var pulled: UUID?
   @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
   @AppStorage("mobile.focusedAlbum") private var savedFocused = ""
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -240,16 +243,29 @@ struct MobileCoverFlow<MenuContent: View>: View {
                 let center = card.frame(in: .named("covers")).midX
                 let offset = (center - container.size.width / 2) / max(size, 1)
                 let isFlipped = flipped == album.id
+                AnalogLookReader { look in
+                let media = look.media(for: album)
                 VStack(spacing: 14) {
                   Button {
                     onOpen(album)
                   } label: {
                     ZStack {
-                      if turnStyle == .flipWithDiscs && !album.discImages.isEmpty {
+                      if media != .cd {
+                        MobileMediaPackage(
+                          album: album, size: size, media: media, look: look, flipped: isFlipped,
+                          pulled: pulled == album.id, centred: focused == album.id
+                        )
+                        .overlay {
+                          if selected == album.id {
+                            RoundedRectangle(cornerRadius: 4).strokeBorder(MobilePalette.brass, lineWidth: 3)
+                          }
+                        }
+                      } else if turnStyle == .flipWithDiscs && !album.discImages.isEmpty {
                         DiscStack(album: album, size: size, out: isFlipped, reduceMotion: reduceMotion)
                       } else if turnStyle == .flipWithSpinningDisc {
                         DiscStack(album: album, size: size, out: isFlipped, reduceMotion: reduceMotion, spin: true)
                       }
+                      if media == .cd {
                       sleeve(album, size: size, flipped: isFlipped)
                         .overlay {
                           if selected == album.id {
@@ -258,11 +274,14 @@ struct MobileCoverFlow<MenuContent: View>: View {
                           }
                         }
                         .shadow(color: .black.opacity(0.3), radius: 16, y: 12)
+                      }
                     }
                     .frame(width: size, height: size)
                     .overlay(alignment: .bottom) {
                       Group {
-                        if isFlipped { sleeve(album, size: size, flipped: true) } else { MobileCoverArt(album: album, size: size) }
+                        if media != .cd {
+                          MobileMediaSleeve(album: album, size: size, media: media, look: look, flipped: isFlipped)
+                        } else if isFlipped { sleeve(album, size: size, flipped: true) } else { MobileCoverArt(album: album, size: size) }
                       }
                         .scaleEffect(x: 1, y: -1)
                         .frame(width: size, height: 60, alignment: .top).clipped()
@@ -291,6 +310,21 @@ struct MobileCoverFlow<MenuContent: View>: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(flipLabel(isFlipped))
                         .contextMenu { turnStylePicker }
+                        if media == .vinyl || (media == .cassette && look.cased) {
+                          // Take the record or cassette out (or put a playing one away).
+                          Button {
+                            togglePulled(album)
+                          } label: {
+                            Image(systemName: media.symbol)
+                              .font(.subheadline.weight(.semibold))
+                              .frame(width: 34, height: 30)
+                              .background(.thinMaterial, in: Capsule())
+                          }
+                          .buttonStyle(.plain)
+                          .accessibilityLabel(media == .vinyl ? "Record" : "Cassette")
+                          .accessibilityHint("Takes it out of its sleeve or puts it away")
+                          .contextMenu { AlbumMediaPicker(albumID: album.id) }
+                        }
                       }
                     }
                   }.multilineTextAlignment(.center).padding(.top, 45)
@@ -312,9 +346,11 @@ struct MobileCoverFlow<MenuContent: View>: View {
                       toggleFlip(album)
                     }
                     Menu("Turning Covers Over", systemImage: "rectangle.2.swap") { turnStylePicker }
+                    Menu("Show This Album As", systemImage: media.symbol) { AlbumMediaPicker(albumID: album.id) }
                     Divider()
                     menuContent(album)
                   }
+                }
               }.frame(width: size, height: size + 130).id(album.id)
                 .zIndex(flipped == album.id ? 1 : 0)
             }
@@ -334,6 +370,7 @@ struct MobileCoverFlow<MenuContent: View>: View {
         .onChange(of: focused) { _, id in
           if let id { savedFocused = id.uuidString }
           if flipped != nil && flipped != id { setFlipped(nil) }
+          if pulled != nil && pulled != id { pulled = nil }
         }
         .onChange(of: savedFocused) { _, value in
           // Another view asked to reveal an album (⌘L, Show Playing Album).
@@ -411,6 +448,12 @@ struct MobileCoverFlow<MenuContent: View>: View {
 
   private func flipLabel(_ isFlipped: Bool) -> String {
     turnStyle == .jewelCase ? (isFlipped ? "Close Case" : "Open Case") : (isFlipped ? "Show Front" : "Flip Cover")
+  }
+
+  private func togglePulled(_ album: Album) {
+    withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.65, dampingFraction: 0.84)) {
+      pulled = pulled == album.id ? nil : album.id
+    }
   }
 
   private func toggleFlip(_ album: Album) {
