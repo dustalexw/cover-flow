@@ -13,7 +13,13 @@ enum ArtworkError: LocalizedError {
 @MainActor final class MobileArtworkTagging: ObservableObject {
   private let library: LibraryStore
   @Published private(set) var writing = false
-  init(library: LibraryStore) { self.library = library }
+  /// The app's instance, for work that replaces covers outside a view (Find Artwork
+  /// Automatically).
+  static weak var shared: MobileArtworkTagging?
+  init(library: LibraryStore) {
+    self.library = library
+    Self.shared = self
+  }
 
   static var available: Bool {
     #if canImport(CArtworkTags)

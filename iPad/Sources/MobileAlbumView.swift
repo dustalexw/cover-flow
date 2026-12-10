@@ -20,6 +20,7 @@ struct MobileAlbumView: View {
   @State private var downloadKind: ArtworkKind = .front
   /// The edition Find Artwork Online opens on: the album's own (CD), vinyl, cassette or 8-track.
   @State private var downloadFormat: PhysicalMedia = .cd
+  @State private var autoArtwork: AutoArtworkRequest?
   /// Which kind of picture "Choose Artwork from Files" is picking.
   @State private var choosingExtra: (kind: AlbumImageKind, disc: Int?)?
   @State private var choosingFiles = false
@@ -218,6 +219,9 @@ struct MobileAlbumView: View {
           }
         }
         .sheet(isPresented: $editing) { MobileAlbumEditor(album: album) }
+        .sheet(item: $autoArtwork) { request in
+          ScrollView { AutoArtworkView(request: request) }.presentationDetents([.large])
+        }
         .sheet(isPresented: $appearance) { MobileAppearanceEditor(album: album) }
         .sheet(item: $trackEdit) { track in MobileTrackEditor(track: track) }
         .confirmationDialog(
@@ -274,10 +278,14 @@ struct MobileAlbumView: View {
           downloadKind = .spine
           downloadArtwork = true
         }
+        Button("Find Artwork Automatically…", systemImage: "sparkle.magnifyingglass") {
+          autoArtwork = AutoArtworkRequest(albumIDs: [album.id])
+        }
         Button("Fill In Missing Back & Disc Art", systemImage: "wand.and.stars") {
           library.findExtraArt([album.id])
         }.disabled(library.extraArtProgress != nil || library.importing)
       }
+      MobileLogoMenuItems(album: album)
       PhotosPicker(selection: $photo, matching: .images) {
         Label("Replace Artwork", systemImage: "photo")
       }

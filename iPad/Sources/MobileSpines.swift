@@ -18,7 +18,9 @@ struct MobileCoverCaption: View {
 
   var body: some View {
     Group {
-      if let font = lettering?.title {
+      if let logo = album.shownAlbumLogo {
+        MobileLogoView(logo: logo, height: 34).accessibilityLabel(album.title)
+      } else if let font = lettering?.title {
         Text(font.text(album.title)).font(font.font(size: 21))
       } else {
         Text(album.title).font(.system(.title3, design: .serif).weight(.semibold))
@@ -30,14 +32,24 @@ struct MobileCoverCaption: View {
     }
   }
 
-  /// The artist line, in the matched artist font when there is one.
-  static func artist(_ album: Album, lettering on: Bool) -> Text {
-    if on, let lettering = album.lettering, lettering.artworkVersion == album.artworkVersion,
-      let font = lettering.artist
+}
+
+/// The artist line: the artist's logo when the album has one, otherwise the name, in
+/// the matched artist font when Cover Lettering found one.
+struct MobileArtistCaption: View {
+  let album: Album
+  let lettering: Bool
+
+  var body: some View {
+    if let logo = album.shownArtistLogo {
+      MobileLogoView(logo: logo, height: 22).accessibilityLabel(album.artist)
+    } else if lettering, let matched = album.lettering, matched.artworkVersion == album.artworkVersion,
+      let font = matched.artist
     {
-      return Text(font.text(album.artist)).font(font.font(size: 15))
+      Text(font.text(album.artist)).font(font.font(size: 15)).foregroundStyle(.secondary).lineLimit(1)
+    } else {
+      Text(album.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
     }
-    return Text(album.artist).font(.subheadline)
   }
 }
 

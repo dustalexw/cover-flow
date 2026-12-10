@@ -139,3 +139,8 @@ struct PillButtonStyle: ButtonStyle {
       .contentShape(Capsule())
   }
 }
+
+/// The Mac's title type.
+enum Typography {
+  static func albumTitle(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .serif) }
+}

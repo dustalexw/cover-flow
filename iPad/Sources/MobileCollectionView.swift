@@ -45,6 +45,7 @@ struct MobileCollectionView: View {
   @State private var selecting = false
   @State private var selection = Set<UUID>()
   @State private var removeSelected = false
+  @State private var autoArtwork: AutoArtworkRequest?
   @AppStorage(CoverFlowTheme.defaultsKey) private var coverFlowTheme: CoverFlowTheme = .standard
   @State private var responsiveColors: CoverFlowThemeColors?
   /// The Cover Flow theme dresses the carousel; Grid keeps the standard look, as on the Mac.
@@ -193,6 +194,9 @@ struct MobileCollectionView: View {
       focusedAlbum = id.uuidString
       if inlineAlbums { app.albumPanel = id } else { app.albumSheet = id }
     }
+    .sheet(item: $autoArtwork) { request in
+      ScrollView { AutoArtworkView(request: request) }.presentationDetents([.large])
+    }
     .confirmationDialog(
       "Remove these albums and their imported copies from this device?",
       isPresented: $removeSelected,
@@ -231,6 +235,8 @@ struct MobileCollectionView: View {
     HStack {
       Text("\(selection.count) selected")
       Spacer()
+      Button("Find Artwork…") { autoArtwork = AutoArtworkRequest(albumIDs: albums.filter { selection.contains($0.id) && !$0.isDemo }.map(\.id)) }
+        .disabled(selection.isEmpty)
       Menu("Play & Queue") {
         let ids = albums.filter { selection.contains($0.id) }.flatMap(\.trackIDs)
         Button("Play") { player.setQueue(ids, startIndex: 0, autoplay: true, shuffled: false) }
@@ -344,7 +350,7 @@ struct MobileCoverFlow<MenuContent: View>: View {
                   VStack(spacing: 4) {
                     MobileCoverCaption(album: album)
                     HStack(spacing: 8) {
-                      MobileCoverCaption.artist(album, lettering: coverLettering).foregroundStyle(.secondary).lineLimit(1)
+                      MobileArtistCaption(album: album, lettering: coverLettering)
                       if focused == album.id {
                         Button {
                           toggleFlip(album)

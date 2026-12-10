@@ -540,6 +540,18 @@ extension LibraryStore {
     saveNow()
   }
 
+  /// Logo changes for MobileArtworkAutomation.swift (`albums` is only set in this file).
+  func setLogo(_ index: Int, artist: AlbumImage?) {
+    albums[index].artistLogo = artist
+    albums[index].hidesArtistLogo = nil
+  }
+  func setLogo(_ index: Int, album: AlbumImage?) {
+    albums[index].albumLogo = album
+    albums[index].hidesAlbumLogo = nil
+  }
+  func setLogoHidden(_ index: Int, artist hidden: Bool) { albums[index].hidesArtistLogo = hidden ? true : nil }
+  func setLogoHidden(_ index: Int, album hidden: Bool) { albums[index].hidesAlbumLogo = hidden ? true : nil }
+
   /// Reads the album's front cover and matches its lettering to a font, once per cover
   /// (Cover Lettering, as on the Mac).
   func requestLettering(_ id: UUID) {
