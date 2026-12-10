@@ -40,7 +40,10 @@ actor MobileSceneStore {
 
   func immersive(_ album: Album, layout: MobileSceneLayout) async -> CGImage? {
     guard let name = album.artworkFile else { return nil }
-    let key = "\(album.artworkKey)-immersive-ios-v1-\(layout.key)"
+    // v2: the Mac's seamless Extend scene (ImmersiveSceneGenerator), which streams the
+    // cover's own edges outward instead of pasting patches of it. Retry Scene varies it.
+    let retry = album.panelAppearance.immersiveVariation ?? 0
+    let key = "\(album.artworkKey)-immersive-ios-v2-\(layout.key)-r\(retry)"
     if let image = images[key] { return image }
     if let task = pending[key] { return await task.value }
     let destination = directory.appendingPathComponent(key + ".png")
@@ -59,11 +62,11 @@ actor MobileSceneStore {
           [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1024,
+            kCGImageSourceThumbnailMaxPixelSize: 1600,
           ] as CFDictionary),
         !Task.isCancelled,
-        let scene = AlbumSceneGenerator.generate(
-          from: cover, seed: key.stableHash, size: layout.size, coverFrame: layout.cover)
+        let scene = ImmersiveSceneGenerator.generate(
+          from: cover, size: layout.size, coverFrame: layout.cover, seed: key.stableHash)
       else { return nil }
       try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       if let writer = CGImageDestinationCreateWithURL(
@@ -150,7 +153,7 @@ struct MobileImmersiveScene: View {
     }
     .frame(width: viewport.width, height: viewport.height).clipped()
     .ignoresSafeArea().accessibilityHidden(true)
-    .task(id: "\(album.artworkKey)|\(layout?.key ?? "none")") {
+    .task(id: "\(album.artworkKey)|\(layout?.key ?? "none")|\(album.panelAppearance.immersiveVariation ?? 0)") {
       guard let layout, album.hasArtwork else {
         image = nil
         return

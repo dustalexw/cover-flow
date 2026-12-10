@@ -329,6 +329,16 @@ struct MobileImmersiveAlbumView: View {
               Image(systemName: "xmark").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
             }.accessibilityLabel("Close Immersive Album View")
             Spacer()
+            if let album = library.album(player.currentAlbumID), album.hasArtwork {
+              Button {
+                // A fresh scene for this album, as the Mac's Retry Scene.
+                var appearance = album.panelAppearance
+                appearance.immersiveVariation = (appearance.immersiveVariation ?? 0) &+ 1
+                library.updateAppearance(album.id, appearance: appearance)
+              } label: {
+                Image(systemName: "arrow.triangle.2.circlepath").frame(width: 44, height: 44)
+              }.accessibilityLabel("Retry Scene")
+            }
             Button {
               focusArtwork.toggle()
             } label: {
