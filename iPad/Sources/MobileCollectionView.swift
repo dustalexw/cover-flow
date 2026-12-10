@@ -49,7 +49,7 @@ struct MobileCollectionView: View {
   @State private var responsiveColors: CoverFlowThemeColors?
   /// The Cover Flow theme dresses the carousel; Grid keeps the standard look, as on the Mac.
   private var themeColors: CoverFlowThemeColors? {
-    guard browse == "coverFlow" else { return nil }
+    guard browse != "grid" else { return nil }
     return coverFlowTheme == .responsive ? responsiveColors : CoverFlowThemeColors.fixed(coverFlowTheme)
   }
   private var albums: [Album] {
@@ -82,6 +82,11 @@ struct MobileCollectionView: View {
           ) {
             album in albumMenu(album)
           }
+        } else if browse == "spines" {
+          MobileSpineShelf(
+            albums: albums, selected: inlineAlbums ? app.albumPanel : nil, themeColors: themeColors,
+            onOpen: open
+          ) { album in albumMenu(album) }
         } else {
           ScrollView {
             LazyVGrid(
@@ -136,7 +141,7 @@ struct MobileCollectionView: View {
     .tint(themeColors?.accent.color)
     .task(id: "\(coverFlowTheme.rawValue)|\(browse)|\(focusedAlbum)") {
       // Responsive follows the album in the centre of the carousel.
-      guard coverFlowTheme == .responsive, browse == "coverFlow",
+      guard coverFlowTheme == .responsive, browse != "grid",
         let album = library.album(UUID(uuidString: focusedAlbum)) ?? albums.first
       else { return }
       let image = await library.artwork.thumbnail(album, pixels: 256)?.cgImage
@@ -153,13 +158,14 @@ struct MobileCollectionView: View {
         Picker("Browse", selection: $browse) {
           Image(systemName: "rectangle.stack").tag("coverFlow")
           Image(systemName: "square.grid.2x2").tag("grid")
-        }.pickerStyle(.segmented).frame(width: 105)
+          Image(systemName: "books.vertical").tag("spines")
+        }.pickerStyle(.segmented).frame(width: 150)
         Menu {
           Picker("Sort albums", selection: $sortValue) {
             ForEach(SortOrder.allCases) { Text($0.label).tag($0.rawValue) }
           }
           MobileMediaMenu()
-          if browse == "coverFlow" {
+          if browse != "grid" {
             Menu("Cover Flow Theme", systemImage: "paintpalette") {
               CoverFlowThemePicker(theme: $coverFlowTheme)
             }
@@ -255,6 +261,7 @@ struct MobileCoverFlow<MenuContent: View>: View {
   @State private var pulled: UUID?
   @AppStorage(CoverTurnStyle.defaultsKey) private var turnStyle: CoverTurnStyle = .flipWithDiscs
   @AppStorage(CoverFlowTheme.defaultsKey) private var theme: CoverFlowTheme = .standard
+  @AppStorage(CoverLetteringMatcher.defaultsKey) private var coverLettering = false
   @AppStorage("mobile.focusedAlbum") private var savedFocused = ""
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.hingeDegrees) private var hinge
@@ -335,10 +342,9 @@ struct MobileCoverFlow<MenuContent: View>: View {
                     }
                   }.buttonStyle(.plain)
                   VStack(spacing: 4) {
-                    Text(album.title).font(.system(.title3, design: .serif).weight(.semibold))
-                      .lineLimit(2)
+                    MobileCoverCaption(album: album)
                     HStack(spacing: 8) {
-                      Text(album.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                      MobileCoverCaption.artist(album, lettering: coverLettering).foregroundStyle(.secondary).lineLimit(1)
                       if focused == album.id {
                         Button {
                           toggleFlip(album)

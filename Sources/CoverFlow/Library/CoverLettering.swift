@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import CoreText
 import ImageIO
 import SwiftUI
@@ -19,7 +21,7 @@ enum CoverLetteringMatcher {
     /// Below this a font isn't close enough to stand in for the cover's lettering.
     static let minimumSimilarity = 0.4
 
-    /// Fonts installed with macOS, picked to cover the usual looks of record sleeves:
+    /// Fonts installed with macOS (iOS has many of them too), picked to cover the usual looks of record sleeves:
     /// grotesques, geometrics, condensed and heavy display faces, old-style, modern and
     /// slab serifs, typewriters, stencils, scripts and hand lettering. Any that aren't
     /// installed are skipped.

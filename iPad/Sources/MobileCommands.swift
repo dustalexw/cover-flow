@@ -25,6 +25,7 @@ struct MobileKeyCommands: View {
       Group {
         key("Cover Flow", "1", .command) { show(browse: "coverFlow") }
         key("Grid", "2", .command) { show(browse: "grid") }
+        key("Spines", "6", .command) { show(browse: "spines") }
         key("Music Visualizer", "3", .command) { app.tab = .visualizer }
         key("Lyrics", "4", .command) { app.tab = .lyrics }
         key("Karaoke", "5", .command) { app.tab = .karaoke }

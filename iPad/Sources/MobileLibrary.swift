@@ -540,6 +540,26 @@ extension LibraryStore {
     saveNow()
   }
 
+  /// Reads the album's front cover and matches its lettering to a font, once per cover
+  /// (Cover Lettering, as on the Mac).
+  func requestLettering(_ id: UUID) {
+    guard let album = album(id), let file = album.artworkFile,
+      album.lettering?.artworkVersion != album.artworkVersion,
+      !MobileLetteringWork.shared.ids.contains(id)
+    else { return }
+    MobileLetteringWork.shared.ids.insert(id)
+    let url = artwork.fileURL(file), title = album.title, artist = album.artist, version = album.artworkVersion
+    Task {
+      let result = await Task.detached(priority: .utility) {
+        CoverLetteringMatcher.match(imageURL: url, title: title, artist: artist, artworkVersion: version)
+      }.value
+      MobileLetteringWork.shared.ids.remove(id)
+      guard let i = albums.firstIndex(where: { $0.id == id }), albums[i].artworkVersion == version else { return }
+      albums[i].lettering = result
+      saveNow()
+    }
+  }
+
   /// Booklet pages chosen by hand, in order, replace the album's booklet.
   func setBookletPages(_ id: UUID, pages: [Data]) async -> Int {
     guard let album = album(id), !pages.isEmpty else { return 0 }
@@ -622,4 +642,10 @@ extension LibraryStore {
     }
     return images.isEmpty ? 0 : await replaceExtraImages(album.id, with: images)
   }
+}
+
+/// Albums whose cover lettering is being matched.
+@MainActor final class MobileLetteringWork {
+  static let shared = MobileLetteringWork()
+  var ids: Set<UUID> = []
 }
